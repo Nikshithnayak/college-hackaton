@@ -143,6 +143,47 @@ export function ForensicCompareSlider({
               })}
             </div>
           )}
+
+          {report.visual.gemini_visual_verdict && (
+            <div className="pt-3 border-t border-[var(--bd)] space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--fg)]">Gemini 2.5 Visual Inspection</span>
+                <div className="flex items-center gap-2">
+                  {report.visual.gemini_visual_category && (
+                    <span className="case-mono text-[11px] text-[var(--mut)]">
+                      {report.visual.gemini_visual_category.replaceAll("_", " ")}
+                    </span>
+                  )}
+                  <StatusPill
+                    tone={
+                      report.visual.gemini_visual_verdict === "fake"
+                        ? "danger"
+                        : report.visual.gemini_visual_verdict === "real"
+                        ? "ok"
+                        : "warn"
+                    }
+                  >
+                    {report.visual.gemini_visual_verdict.toUpperCase()}
+                    {report.visual.gemini_visual_probability !== null && report.visual.gemini_visual_probability !== undefined
+                      ? ` · ${Math.round(report.visual.gemini_visual_probability * 100)}%`
+                      : ""}
+                  </StatusPill>
+                </div>
+              </div>
+              {report.visual.gemini_visual_summary && (
+                <p className="text-xs text-[var(--mut)] m-0 leading-relaxed">
+                  {report.visual.gemini_visual_summary}
+                </p>
+              )}
+              {report.visual.gemini_visual_artifacts && report.visual.gemini_visual_artifacts.length > 0 && (
+                <ul className="m-0 pl-4 space-y-1 text-xs text-[var(--mut)]">
+                  {report.visual.gemini_visual_artifacts.slice(0, 4).map((cue, idx) => (
+                    <li key={idx}>{cue}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

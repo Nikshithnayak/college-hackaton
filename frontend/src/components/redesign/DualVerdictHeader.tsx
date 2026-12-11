@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AlertCircle, CheckCircle2, HelpCircle, Info, ShieldAlert, Upload } from "lucide-react";
-import { StatusPill, type SemanticTone } from "@/components/ui/WorkbenchPrimitives";
+import { StatusPill, getScoreRate, toShortCaption, type SemanticTone } from "@/components/ui/WorkbenchPrimitives";
 import type { AnalysisReport } from "@/lib/types";
 
 function MetricWithTooltip({
@@ -58,6 +58,7 @@ export function DualVerdictHeader({
   onAddClaimContext?: () => void;
   onUploadOriginalClick?: () => void;
 }) {
+  const isDeepfakeOnly = report.analysis_mode === "deepfake";
   const mScore = report.verdict.media_authenticity_score;
   const cScore = report.verdict.claim_veracity_score;
   const hasClaim = Boolean(
@@ -76,14 +77,23 @@ export function DualVerdictHeader({
       ? {
           badge: "Unverified",
           tone: "neutral",
-          explanation: "Text-only claim submitted; no binary image, audio, or video asset supplied to inspect."
+          explanation:
+            report.analysis_mode === "misinformation"
+              ? "Misinformation & evidence check ran on text/claim without a binary media attachment."
+              : "Text-only claim submitted; no binary image, audio, or video asset supplied to inspect."
         }
-      : report.provenance.ai_generated_asserted || (report.visual.ml_fake_probability ?? 0) >= 0.72
+      : report.provenance.ai_generated_asserted ||
+        (report.visual.ml_fake_probability ?? 0) >= 0.72 ||
+        (report.visual.gemini_visual_verdict === "fake" &&
+          (report.visual.gemini_visual_probability ?? 0) >= 0.72 &&
+          (report.visual.gemini_visual_category === "ai_generated" ||
+            report.visual.gemini_visual_category === "deepfake_faceswap"))
       ? {
           badge: "Synthetic / AI-Generated",
           tone: "danger",
           explanation:
-            "Model signatures or embedded Content Credentials indicate synthetic visual or speech generation."
+            report.visual.gemini_visual_summary ||
+            "Model signatures, Gemini 2.5 visual forensics, or Content Credentials indicate synthetic visual or speech generation."
         }
       : mScore !== null && mScore !== undefined && mScore >= 56
       ? {
@@ -115,7 +125,10 @@ export function DualVerdictHeader({
     ? {
         badge: "No Claim Provided",
         tone: "neutral",
-        explanation: "Media authenticity was inspected without an accompanying factual claim or caption."
+        explanation:
+          report.analysis_mode === "deepfake"
+            ? "Ran under the Multimodal Deepfake track; switch to Misinformation & Evidence if you also want to fact-check a caption."
+            : "Media authenticity was inspected without an accompanying factual claim or caption."
       }
     : cScore !== null && cScore !== undefined && cScore >= 58
     ? {
@@ -153,57 +166,187 @@ export function DualVerdictHeader({
             : "No matching external fact-checks or contradicting archives found yet."
       };
 
+  const aiReasons = Array.from(
+    new Set(
+      [
+        ...(report.visual.gemini_visual_artifacts || []),
+        ...(report.verdict.key_takeaways || []).map((k) => k.statement)
+      ]
+        .map((s) => toShortCaption(s, 92))
+        .filter(Boolean)
+    )
+  ).slice(0, 3);
+
+  const mediaRate = getScoreRate(mScore, "100");
+  const claimRate = getScoreRate(cScore, "100");
+  const deepfakeHeadline = toShortCaption(
+    report.verdict.plain_english_summary || report.visual.gemini_visual_summary || mediaAxis.explanation,
+    145
+  );
+  const misinfoHeadline = toShortCaption(
+    hasClaim
+      ? report.verdict.plain_english_summary || claimAxis.explanation
+      : claimAxis.explanation,
+    145
+  );
+
   return (
     <div className="space-y-3 min-w-0">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div className="case-card p-4 space-y-2 min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--mut)]">Media Authenticity</span>
-            {mScore !== null && mScore !== undefined && (
-              <span className="case-mono text-[11px] tabular-nums text-[var(--mut)]">
-                Tampering risk {Math.round(mScore)}/100
+      {isDeepfakeOnly ? (
+        <div className="case-card p-4 space-y-3 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="case-mono text-[11px] uppercase tracking-wide text-[var(--mut)]">
+                AI / Deepfake Score
               </span>
-            )}
-          </div>
-          <div>
-            <StatusPill tone={mediaAxis.tone} className="text-xs sm:text-[13px] px-2.5 py-1 font-semibold">
-              {mediaAxis.tone === "ok" ? (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              ) : mediaAxis.tone === "danger" ? (
-                <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              ) : (
-                <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {mediaRate.pct !== null && (
+                <span className="case-mono text-2xl font-bold tabular-nums text-[var(--fg)] leading-none">
+                  {mediaRate.pct}%
+                </span>
               )}
-              {mediaAxis.badge}
-            </StatusPill>
-          </div>
-          <p className="text-xs text-[var(--mut)] m-0 leading-relaxed">{mediaAxis.explanation}</p>
-        </div>
+              {mediaRate.pct !== null && (
+                <StatusPill tone={mediaRate.tone} className="font-semibold">
+                  {mediaRate.label}
+                </StatusPill>
+              )}
+            </div>
 
-        <div className="case-card p-4 space-y-2 min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--mut)]">Claim &amp; Context Accuracy</span>
-            {cScore !== null && cScore !== undefined && (
-              <span className="case-mono text-[11px] tabular-nums text-[var(--mut)]">
-                Misleading risk {Math.round(cScore)}/100
-              </span>
-            )}
-          </div>
-          <div>
-            <StatusPill tone={claimAxis.tone} className="text-xs sm:text-[13px] px-2.5 py-1 font-semibold">
-              {claimAxis.tone === "ok" ? (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              ) : claimAxis.tone === "danger" || claimAxis.tone === "warn" ? (
-                <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              ) : (
-                <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusPill tone={mediaAxis.tone} className="text-xs px-2.5 py-1 font-semibold">
+                {mediaAxis.tone === "ok" ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : mediaAxis.tone === "danger" ? (
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                {mediaAxis.badge}
+              </StatusPill>
+              {report.visual.multimodal_branch_status && report.visual.multimodal_branch_status !== "UNANALYZED" && (
+                <span className="case-mono text-[11px] px-2 py-0.5 rounded border border-[var(--bd)] bg-[var(--sub)] text-[var(--mut)]">
+                  {report.visual.multimodal_branch_status}
+                </span>
               )}
-              {claimAxis.badge}
-            </StatusPill>
+              {report.visual.gemini_visual_probability !== null && report.visual.gemini_visual_probability !== undefined && (
+                <span className="case-mono text-[11px] px-2 py-0.5 rounded border border-[var(--bd)] bg-[var(--sub)] text-[var(--mut)]">
+                  Gemini 2.5: {Math.round(report.visual.gemini_visual_probability * 100)}%
+                </span>
+              )}
+            </div>
           </div>
-          <p className="text-xs text-[var(--mut)] m-0 leading-relaxed">{claimAxis.explanation}</p>
+
+          {mediaRate.pct !== null && (
+            <div className="h-2 w-full rounded-full bg-[var(--bd)] overflow-hidden">
+              <div
+                className={`h-full ${mediaRate.barClass} transition-all duration-300`}
+                style={{ width: `${Math.max(4, mediaRate.pct)}%` }}
+              />
+            </div>
+          )}
+
+          <p className="text-xs sm:text-sm font-medium text-[var(--fg)] m-0 leading-snug">
+            {deepfakeHeadline}
+          </p>
+
+          {aiReasons.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {aiReasons.map((reason, idx) => (
+                <span
+                  key={idx}
+                  className="inline-flex items-center rounded-md border border-[var(--bd)] bg-[var(--sub)] px-2.5 py-1 text-[11px] text-[var(--mut)]"
+                >
+                  {reason}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
-      </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="case-card p-4 space-y-2.5 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--mut)]">Media Authenticity</span>
+              {mediaRate.pct !== null ? (
+                <div className="flex items-center gap-1.5">
+                  <span className="case-mono text-base font-bold tabular-nums text-[var(--fg)]">
+                    {mediaRate.pct}%
+                  </span>
+                  <StatusPill tone={mediaRate.tone}>{mediaRate.label}</StatusPill>
+                </div>
+              ) : (
+                <StatusPill tone="neutral">TEXT ONLY</StatusPill>
+              )}
+            </div>
+            {mediaRate.pct !== null && (
+              <div className="h-1.5 w-full rounded-full bg-[var(--bd)] overflow-hidden">
+                <div
+                  className={`h-full ${mediaRate.barClass} transition-all duration-300`}
+                  style={{ width: `${Math.max(4, mediaRate.pct)}%` }}
+                />
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusPill tone={mediaAxis.tone} className="text-xs px-2 py-0.5 font-semibold">
+                {mediaAxis.tone === "ok" ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : mediaAxis.tone === "danger" ? (
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                {mediaAxis.badge}
+              </StatusPill>
+              {report.visual.gemini_visual_probability !== null && report.visual.gemini_visual_probability !== undefined && (
+                <span className="case-mono text-[11px] px-2 py-0.5 rounded border border-[var(--bd)] bg-[var(--sub)] text-[var(--mut)]">
+                  Gemini 2.5: {Math.round(report.visual.gemini_visual_probability * 100)}%
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-[var(--mut)] m-0 leading-snug">
+              {toShortCaption(mediaAxis.explanation, 115)}
+            </p>
+          </div>
+
+          <div className="case-card p-4 space-y-2.5 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--mut)]">Misinformation Risk</span>
+              {claimRate.pct !== null ? (
+                <div className="flex items-center gap-1.5">
+                  <span className="case-mono text-base font-bold tabular-nums text-[var(--fg)]">
+                    {claimRate.pct}%
+                  </span>
+                  <StatusPill tone={claimRate.tone}>{claimRate.label}</StatusPill>
+                </div>
+              ) : (
+                <StatusPill tone="neutral">{hasClaim ? "UNSCORED" : "NO CLAIM"}</StatusPill>
+              )}
+            </div>
+            {claimRate.pct !== null && (
+              <div className="h-1.5 w-full rounded-full bg-[var(--bd)] overflow-hidden">
+                <div
+                  className={`h-full ${claimRate.barClass} transition-all duration-300`}
+                  style={{ width: `${Math.max(4, claimRate.pct)}%` }}
+                />
+              </div>
+            )}
+            <div>
+              <StatusPill tone={claimAxis.tone} className="text-xs px-2 py-0.5 font-semibold">
+                {claimAxis.tone === "ok" ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : claimAxis.tone === "danger" || claimAxis.tone === "warn" ? (
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                {claimAxis.badge}
+              </StatusPill>
+            </div>
+            <p className="text-xs text-[var(--mut)] m-0 leading-snug">
+              {misinfoHeadline}
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="case-card p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 min-w-0">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 flex-1 min-w-0">
@@ -225,7 +368,7 @@ export function DualVerdictHeader({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0 pt-2 lg:pt-0 lg:border-l lg:border-[var(--bd)] lg:pl-4">
-          {!hasClaim && onAddClaimContext && (
+          {!isDeepfakeOnly && !hasClaim && onAddClaimContext && (
             <button
               type="button"
               onClick={onAddClaimContext}

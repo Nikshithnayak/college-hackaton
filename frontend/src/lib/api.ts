@@ -45,6 +45,7 @@ export async function fetchHealth(): Promise<HealthStatus> {
 export async function submitMediaAnalysis(params: {
   file?: File | null;
   caption?: string;
+  analysis_mode?: "auto" | "deepfake" | "misinformation";
 }): Promise<{ job_id: string }> {
   const form = new FormData();
   if (params.file) {
@@ -54,6 +55,7 @@ export async function submitMediaAnalysis(params: {
     form.append("caption", params.caption.trim());
   }
   form.append("source_type", "upload");
+  form.append("analysis_mode", params.analysis_mode || "auto");
 
   const resp = await fetch(`${getApiBase()}/api/analyze`, {
     method: "POST",
@@ -65,6 +67,7 @@ export async function submitMediaAnalysis(params: {
 export async function submitUrlAnalysis(params: {
   url: string;
   caption?: string;
+  analysis_mode?: "auto" | "deepfake" | "misinformation";
 }): Promise<{ job_id: string }> {
   const resp = await fetch(`${getApiBase()}/api/analyze/url`, {
     method: "POST",
@@ -72,7 +75,8 @@ export async function submitUrlAnalysis(params: {
     body: JSON.stringify({
       url: params.url.trim(),
       caption: params.caption?.trim() || null,
-      source_type: "url"
+      source_type: "url",
+      analysis_mode: params.analysis_mode || "auto"
     })
   });
   return parseJsonOrThrow<{ job_id: string }>(resp);

@@ -45,7 +45,7 @@ from app.services.media.ingestor import (
     probe_media,
 )
 from app.services.ml.model_registry import ModelRegistry
-from app.services.scoring.verdict_engine import evaluate_calibrated_case
+from app.services.scoring.verdict_engine import build_multimodal_branch_status, evaluate_calibrated_case
 from app.services.verification.factcheck import (
     check_wayback_snapshot,
     search_exa_context,
@@ -92,6 +92,7 @@ def run_analysis_pipeline(
     preferred_media_url: str | None = None,
     input_caption: str | None = None,
     radar_item_id: str | None = None,
+    analysis_mode: Literal["auto", "deepfake", "misinformation"] = "auto",
 ) -> str:
     """Execute full multimodal deepfake + misinformation pipeline and save AnalysisReport to SQLite."""
     artifacts_dir = settings.artifacts_dir / report_id
@@ -170,9 +171,12 @@ def run_analysis_pipeline(
 
             provenance, prov_receipts = inspect_provenance(ingested.file_path, ingested.media_type, ffprobe_meta)
             receipts.extend(prov_receipts)
-            date_receipt, date_risk = check_creation_vs_claim_date(provenance, effective_caption)
-            if date_receipt:
-                receipts.append(date_receipt)
+            if analysis_mode != "deepfake":
+                date_receipt, date_risk = check_creation_vs_claim_date(provenance, effective_caption)
+                if date_receipt:
+                    receipts.append(date_receipt)
+            else:
+                date_risk = 0.0
         else:
             media_meta_summary = "text claim"
             provenance = ProvenanceInfo()
@@ -182,6 +186,7 @@ def run_analysis_pipeline(
         visual = VisualForensicsInfo()
         audio = AudioForensicsInfo()
         gemini_image_paths: list[Path] = []
+        gemini_visual_paths: list[Path] = []
         audio_wav_path: Path | None = None
         frames: list[tuple[float, Path]] = []
         sync_risk = 0.0
@@ -341,6 +346,10 @@ def run_analysis_pipeline(
             if extract_audio_wav(ingested.file_path, wav_candidate, max_seconds=settings.max_video_seconds):
                 audio_wav_path = wav_candidate
 
+        if visual.analyzed and gemini_image_paths:
+            face_crop_path = registry.save_primary_face_crop(gemini_image_paths[0], artifacts_dir / "face_crop.jpg")
+            gemini_visual_paths = [gemini_image_paths[0]] + ([face_crop_path] if face_crop_path else []) + gemini_image_paths[1:3]
+
         # 4. Audio Spoof Forensics (for Audio or Video with Audio)
         if audio_wav_path is not None:
             db.update_job(job_id, current_step="Running chunked audio deepfake & spectrogram analysis...", progress_pct=58)
@@ -384,73 +393,80 @@ def run_analysis_pipeline(
                 receipts.append(sync_receipt)
 
         # 5. Layer 3: Claim Extraction, Cross-Modal Consistency, Fact Check & Grounded Search
-        db.update_job(job_id, current_step="Extracting claims & checking live web evidence...", progress_pct=75)
-        extraction, ext_note = reasoner.extract_claims_and_cross_modal(
-            caption=effective_caption,
-            image_paths=gemini_image_paths,
-            audio_wav_path=audio_wav_path,
-        )
-        if ext_note:
-            notes.append(ext_note)
-
-        if extraction.transcript:
-            audio.transcript = extraction.transcript
-        elif getattr(ingested, "extracted_transcript", None):
-            audio.transcript = ingested.extracted_transcript
-            if not extraction.extracted_claims:
-                extraction.extracted_claims = [str(ingested.extracted_transcript)[:240]]
-        elif audio_wav_path is not None:
-            local_tx = registry.transcribe_audio_local(audio_wav_path, audio.chunk_timeline)
-            if local_tx:
-                audio.transcript = local_tx
-                if not extraction.extracted_claims:
-                    extraction.extracted_claims = [local_tx[:240]]
-
-        # Local CPU ONNX OCR fallback for meme / tweet / WhatsApp screenshots
-        if gemini_image_paths and not extraction.ocr_text:
-            local_ocr = extract_ocr_text_local(gemini_image_paths)
-            if local_ocr:
-                extraction.ocr_text = local_ocr
-                notes.append("Extracted embedded on-screen text locally via RapidOCR ONNX engine.")
-                if not extraction.extracted_claims:
-                    extraction.extracted_claims = [local_ocr[:240]]
-
-        if extraction.ocr_text and len(extraction.ocr_text.strip()) >= 12:
-            receipts.append(
-                EvidenceReceipt(
-                    id="R-OCR",
-                    modality="cross_modal",
-                    severity="info",
-                    title="On-Screen Text & Meme OCR Extraction",
-                    explanation=f"Detected readable overlay text: \"{extraction.ocr_text[:220]}\".",
-                    metric_value=f"{len(extraction.ocr_text)} chars",
-                )
+        run_claim_evidence = analysis_mode != "deepfake"
+        if run_claim_evidence:
+            db.update_job(job_id, current_step="Extracting claims & checking live web evidence...", progress_pct=75)
+            extraction, ext_note = reasoner.extract_claims_and_cross_modal(
+                caption=effective_caption,
+                image_paths=gemini_image_paths,
+                audio_wav_path=audio_wav_path,
             )
+            if ext_note:
+                notes.append(ext_note)
 
-        # Auto-pivot QR payloads & embedded IOC URLs / crypto wallets for Cyber Hunt inspection
-        try:
-            qr_img = gemini_image_paths[0] if gemini_image_paths else None
-            ioc_blob = " ".join(p for p in [effective_caption or "", extraction.ocr_text or ""] if p.strip())
-            parsed_iocs, _ = extract_iocs_from_text_and_image(ioc_blob, image_path=qr_img)
-            ioc_total = count_total_iocs(parsed_iocs)
-            if parsed_iocs.qr_payloads or parsed_iocs.crypto_addresses or parsed_iocs.urls:
-                sample_items = (parsed_iocs.qr_payloads + parsed_iocs.urls + parsed_iocs.crypto_addresses)[:3]
+            if extraction.transcript:
+                audio.transcript = extraction.transcript
+            elif getattr(ingested, "extracted_transcript", None):
+                audio.transcript = ingested.extracted_transcript
+                if not extraction.extracted_claims:
+                    extraction.extracted_claims = [str(ingested.extracted_transcript)[:240]]
+            elif audio_wav_path is not None:
+                local_tx = registry.transcribe_audio_local(audio_wav_path, audio.chunk_timeline)
+                if local_tx:
+                    audio.transcript = local_tx
+                    if not extraction.extracted_claims:
+                        extraction.extracted_claims = [local_tx[:240]]
+
+            # Local CPU ONNX OCR fallback for meme / tweet / WhatsApp screenshots
+            if gemini_image_paths and not extraction.ocr_text:
+                local_ocr = extract_ocr_text_local(gemini_image_paths)
+                if local_ocr:
+                    extraction.ocr_text = local_ocr
+                    notes.append("Extracted embedded on-screen text locally via RapidOCR ONNX engine.")
+                    if not extraction.extracted_claims:
+                        extraction.extracted_claims = [local_ocr[:240]]
+
+            if extraction.ocr_text and len(extraction.ocr_text.strip()) >= 12:
                 receipts.append(
                     EvidenceReceipt(
-                        id="R-QR",
+                        id="R-OCR",
                         modality="cross_modal",
-                        severity="warning" if (parsed_iocs.qr_payloads or parsed_iocs.crypto_addresses) else "info",
-                        title="Embedded IOC & QR Payload Discovery",
-                        explanation=(
-                            f"Extracted {ioc_total} cyber indicator(s) "
-                            f"({len(parsed_iocs.qr_payloads)} QR, {len(parsed_iocs.urls)} URL, {len(parsed_iocs.crypto_addresses)} wallet): "
-                            f"{', '.join(sample_items)}. Pivot via Cyber Hunt (/hunt) to audit infrastructure."
-                        ),
-                        metric_value=f"{ioc_total} IOC(s)",
+                        severity="info",
+                        title="On-Screen Text & Meme OCR Extraction",
+                        explanation=f"Detected readable overlay text: \"{extraction.ocr_text[:220]}\".",
+                        metric_value=f"{len(extraction.ocr_text)} chars",
                     )
                 )
-        except Exception:
-            pass
+
+            # Auto-pivot QR payloads & embedded IOC URLs / crypto wallets for Cyber Hunt inspection
+            try:
+                qr_img = gemini_image_paths[0] if gemini_image_paths else None
+                ioc_blob = " ".join(p for p in [effective_caption or "", extraction.ocr_text or ""] if p.strip())
+                parsed_iocs, _ = extract_iocs_from_text_and_image(ioc_blob, image_path=qr_img)
+                ioc_total = count_total_iocs(parsed_iocs)
+                if parsed_iocs.qr_payloads or parsed_iocs.crypto_addresses or parsed_iocs.urls:
+                    sample_items = (parsed_iocs.qr_payloads + parsed_iocs.urls + parsed_iocs.crypto_addresses)[:3]
+                    receipts.append(
+                        EvidenceReceipt(
+                            id="R-QR",
+                            modality="cross_modal",
+                            severity="warning" if (parsed_iocs.qr_payloads or parsed_iocs.crypto_addresses) else "info",
+                            title="Embedded IOC & QR Payload Discovery",
+                            explanation=(
+                                f"Extracted {ioc_total} cyber indicator(s) "
+                                f"({len(parsed_iocs.qr_payloads)} QR, {len(parsed_iocs.urls)} URL, {len(parsed_iocs.crypto_addresses)} wallet): "
+                                f"{', '.join(sample_items)}. Pivot via Cyber Hunt (/hunt) to audit infrastructure."
+                            ),
+                            metric_value=f"{ioc_total} IOC(s)",
+                        )
+                    )
+            except Exception:
+                pass
+        else:
+            from app.services.verification.gemini_reasoner import _ExtractionOutput
+            db.update_job(job_id, current_step="Generating AI & deepfake forensic reasoning...", progress_pct=78)
+            extraction = _ExtractionOutput()
+            notes.append("Multimodal deepfake mode: focused strictly on AI/manipulation reasoning without external web evidence.")
 
         if near_dups:
             top_dup = near_dups[0]
@@ -471,9 +487,13 @@ def run_analysis_pipeline(
 
         # Query Fact Check API + Exa + Reddit + GDELT + Google News RSS + Wikipedia + Commons + Wayback concurrently
         lookup_query = (
-            extraction.extracted_claims[0]
-            if extraction.extracted_claims
-            else (effective_caption or extraction.ocr_text or extraction.transcript or "")
+            (
+                extraction.extracted_claims[0]
+                if extraction.extracted_claims
+                else (effective_caption or extraction.ocr_text or extraction.transcript or "")
+            )
+            if run_claim_evidence
+            else ""
         )
         radar_matches = search_local_radar_matches(db, lookup_query, limit=3) if lookup_query else []
 
@@ -483,7 +503,7 @@ def run_analysis_pipeline(
             except Exception:
                 return default
 
-        with ThreadPoolExecutor(max_workers=8, thread_name_prefix="verilens-web") as web_pool:
+        with ThreadPoolExecutor(max_workers=9, thread_name_prefix="verilens-web") as web_pool:
             fut_fc = web_pool.submit(search_google_factcheck, lookup_query, settings.effective_factcheck_key, 4) if lookup_query else None
             fut_exa = web_pool.submit(search_exa_context, lookup_query, 3) if lookup_query else None
             fut_reddit = web_pool.submit(search_reddit_context, lookup_query, 2) if lookup_query else None
@@ -491,12 +511,26 @@ def run_analysis_pipeline(
             fut_gnews = web_pool.submit(search_google_news_rss, lookup_query, 4) if lookup_query else None
             fut_wiki = web_pool.submit(search_wikipedia_context, lookup_query, 2) if lookup_query else None
             fut_commons = web_pool.submit(search_wikimedia_commons, lookup_query, 2) if lookup_query else None
-            fut_wayback = web_pool.submit(check_wayback_snapshot, input_url) if input_url else None
-            fut_grounded = web_pool.submit(
-                reasoner.run_grounded_fact_check,
-                caption=effective_caption,
-                extraction=extraction,
-                image_paths=gemini_image_paths,
+            fut_wayback = web_pool.submit(check_wayback_snapshot, input_url) if (input_url and run_claim_evidence) else None
+            fut_grounded = (
+                web_pool.submit(
+                    reasoner.run_grounded_fact_check,
+                    caption=effective_caption,
+                    extraction=extraction,
+                    image_paths=gemini_image_paths,
+                )
+                if run_claim_evidence
+                else None
+            )
+            fut_gem_visual = (
+                web_pool.submit(
+                    reasoner.analyze_visual_authenticity,
+                    image_paths=gemini_visual_paths,
+                    context_note=effective_caption,
+                    media_type=ingested.media_type,
+                )
+                if (visual.analyzed and gemini_visual_paths)
+                else None
             )
 
             fc_sources = _safe_fut(fut_fc, []) if fut_fc else []
@@ -507,7 +541,34 @@ def run_analysis_pipeline(
             wiki_sources = _safe_fut(fut_wiki, []) if fut_wiki else []
             commons_sources = _safe_fut(fut_commons, []) if fut_commons else []
             wayback_snap = _safe_fut(fut_wayback, None) if fut_wayback else None
-            grounded = _safe_fut(fut_grounded, {"analyzed": False, "sources": []})
+            grounded = _safe_fut(fut_grounded, {"analyzed": False, "sources": []}) if fut_grounded else {"analyzed": False, "sources": []}
+            gem_vis = _safe_fut(fut_gem_visual, None) if fut_gem_visual else None
+
+        if isinstance(gem_vis, dict) and gem_vis.get("analyzed"):
+            visual.gemini_visual_probability = gem_vis.get("fake_probability")
+            visual.gemini_visual_verdict = gem_vis.get("verdict")
+            visual.gemini_visual_category = gem_vis.get("manipulation_type")
+            visual.gemini_visual_artifacts = gem_vis.get("observed_artifacts") or []
+            visual.gemini_visual_summary = gem_vis.get("summary")
+
+            g_prob = visual.gemini_visual_probability if visual.gemini_visual_probability is not None else 0.5
+            g_verdict = visual.gemini_visual_verdict or "uncertain"
+            g_cat = visual.gemini_visual_category or "uncertain"
+            g_arts = "; ".join(visual.gemini_visual_artifacts[:3])
+            receipts.append(
+                EvidenceReceipt(
+                    id="R-GEM-VIS",
+                    modality="visual",
+                    severity="critical" if (g_verdict == "fake" and g_prob >= 0.70) else ("warning" if (g_prob >= 0.45 or g_verdict == "fake") else "info"),
+                    title="Gemini 2.5 Visual Deepfake Inspector",
+                    explanation=(
+                        (visual.gemini_visual_summary or f"Gemini 2.5 rated visual manipulation probability at {g_prob * 100:.0f}%.")
+                        + (f" Observed cues: {g_arts}." if g_arts else "")
+                    ),
+                    artifact_url=visual.original_preview_url,
+                    metric_value=f"{g_prob * 100:.0f}% ({g_verdict} · {g_cat})",
+                )
+            )
 
         if grounded.get("note"):
             notes.append(str(grounded["note"]))
@@ -598,6 +659,7 @@ def run_analysis_pipeline(
 
         # 6. Layer 4: Calibrated Casefile Verdict + Stage-Gated Synthesis
         db.update_job(job_id, current_step="Synthesizing Evidence Dossier & Proof Card...", progress_pct=90)
+        visual.multimodal_branch_status = build_multimodal_branch_status(visual, audio)
         cal = evaluate_calibrated_case(
             media_type=ingested.media_type,
             source_type=source_type,
@@ -616,11 +678,13 @@ def run_analysis_pipeline(
             media_score=cal.media_authenticity_score,
             claim_score=cal.claim_veracity_score,
             receipts=receipts,
+            analysis_mode=analysis_mode,
         )
 
         report = AnalysisReport(
             id=report_id,
             created_at=utc_now_iso(),
+            analysis_mode=analysis_mode,
             source_type=source_type,
             media_type=ingested.media_type,
             media_meta_summary=media_meta_summary,

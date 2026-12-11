@@ -83,6 +83,12 @@ export interface VisualForensicsInfo {
   ela_url?: string | null;
   fft_url?: string | null;
   saliency_url?: string | null;
+  gemini_visual_probability?: number | null;
+  gemini_visual_verdict?: "real" | "fake" | "uncertain" | null;
+  gemini_visual_category?: string | null;
+  gemini_visual_artifacts?: string[];
+  gemini_visual_summary?: string | null;
+  multimodal_branch_status?: string | null;
   frame_timeline: FrameTimelinePoint[];
 }
 
@@ -166,9 +172,12 @@ export interface VerdictAxisSummary {
   key_takeaways: KeyTakeaway[];
 }
 
+export type AnalysisMode = "auto" | "deepfake" | "misinformation";
+
 export interface AnalysisReport {
   id: string;
   created_at: string;
+  analysis_mode?: AnalysisMode;
   source_type: "upload" | "url" | "extension" | "radar";
   media_type: "image" | "audio" | "video" | "text";
   media_meta_summary?: string | null;

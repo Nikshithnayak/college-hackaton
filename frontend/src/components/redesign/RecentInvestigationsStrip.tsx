@@ -21,24 +21,26 @@ function toUnit(v?: number | null): number | null {
 function getDualAxisSummary(rep: ReportSummary) {
   const mScore = toUnit(rep.media_authenticity_score);
   const cScore = toUnit(rep.claim_veracity_score);
+  const mPct = mScore !== null ? Math.round(mScore * 100) : null;
+  const cPct = cScore !== null ? Math.round(cScore * 100) : null;
 
   const mediaStatus =
-    mScore === null
+    mPct === null
       ? { label: "Unverified", tone: "neutral" as const }
-      : mScore >= 0.58
-      ? { label: "Synthetic", tone: "danger" as const }
-      : mScore >= 0.35
-      ? { label: "Cautious", tone: "warn" as const }
-      : { label: "Authentic", tone: "ok" as const };
+      : mPct >= 72
+      ? { label: `${mPct}% High`, tone: "danger" as const }
+      : mPct >= 45
+      ? { label: `${mPct}% Med`, tone: "warn" as const }
+      : { label: `${mPct}% Low`, tone: "ok" as const };
 
   const claimStatus =
-    cScore === null
+    cPct === null
       ? { label: "No claim", tone: "neutral" as const }
-      : cScore >= 0.62
-      ? { label: "Contradicted", tone: "danger" as const }
-      : cScore >= 0.38
-      ? { label: "Misleading", tone: "warn" as const }
-      : { label: "Supported", tone: "ok" as const };
+      : cPct >= 72
+      ? { label: `${cPct}% High`, tone: "danger" as const }
+      : cPct >= 45
+      ? { label: `${cPct}% Med`, tone: "warn" as const }
+      : { label: `${cPct}% Low`, tone: "ok" as const };
 
   return { mediaStatus, claimStatus };
 }
@@ -160,9 +162,13 @@ export function RecentInvestigationsStrip({
                 <StatusPill tone={dual.mediaStatus.tone} className="hidden sm:inline-flex">
                   Media: {dual.mediaStatus.label}
                 </StatusPill>
-                <StatusPill tone={dual.claimStatus.tone}>
-                  {dual.claimStatus.label}
-                </StatusPill>
+                {rep.claim_veracity_score !== null && rep.claim_veracity_score !== undefined ? (
+                  <StatusPill tone={dual.claimStatus.tone}>
+                    {dual.claimStatus.label}
+                  </StatusPill>
+                ) : (
+                  <StatusPill tone="neutral">Deepfake scan</StatusPill>
+                )}
                 <ChevronRight className="h-3.5 w-3.5 text-[var(--mut)]" aria-hidden="true" />
               </div>
             </button>

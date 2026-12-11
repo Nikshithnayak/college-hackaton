@@ -120,6 +120,7 @@ async def analyze_upload_or_caption(
     caption: str | None = Form(default=None),
     source_type: str = Form(default="upload"),
     input_url: str | None = Form(default=None),
+    analysis_mode: str = Form(default="auto"),
 ) -> JobCreateResponse:
     settings, db, registry, reasoner, executor = _deps(request)
 
@@ -150,6 +151,7 @@ async def analyze_upload_or_caption(
                 out.write(chunk)
 
     normalized_source = source_type if source_type in {"upload", "url", "extension", "radar"} else "upload"
+    normalized_mode = analysis_mode if analysis_mode in {"auto", "deepfake", "misinformation"} else "auto"
     db.create_job(job_id, step="Queued for multimodal verification...")
 
     executor.submit(
@@ -165,6 +167,7 @@ async def analyze_upload_or_caption(
         uploaded_content_type=content_type,
         input_url=input_url.strip() if input_url else None,
         input_caption=caption.strip() if caption else None,
+        analysis_mode=normalized_mode,  # type: ignore[arg-type]
     )
 
     return JobCreateResponse(
@@ -200,6 +203,7 @@ def analyze_url(request: Request, payload: AnalyzeUrlRequest) -> JobCreateRespon
         input_url=clean_url,
         preferred_media_url=clean_media_url,
         input_caption=payload.caption.strip() if payload.caption else None,
+        analysis_mode=payload.analysis_mode,
     )
 
     return JobCreateResponse(

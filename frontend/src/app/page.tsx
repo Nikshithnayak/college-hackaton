@@ -14,7 +14,10 @@ import {
 import { AnalysisProgressCard } from "@/components/AnalysisProgressCard";
 import { RecentInvestigationsStrip } from "@/components/redesign/RecentInvestigationsStrip";
 import { TabbedCasefileReport } from "@/components/redesign/TabbedCasefileReport";
-import { UnifiedInvestigationInput } from "@/components/redesign/UnifiedInvestigationInput";
+import {
+  UnifiedInvestigationInput,
+  type InvestigationTrack
+} from "@/components/redesign/UnifiedInvestigationInput";
 import { StatusPill } from "@/components/ui/WorkbenchPrimitives";
 import {
   createWatchlist,
@@ -30,6 +33,7 @@ import {
   subscribeJobEvents
 } from "@/lib/api";
 import type {
+  AnalysisMode,
   AnalysisReport,
   CyberHuntReport,
   InvestigationReport,
@@ -41,6 +45,11 @@ function NewInvestigationWorkspace() {
   const searchParams = useSearchParams();
   const requestedReportId = searchParams.get("report");
   const requestedJobId = searchParams.get("job");
+  const requestedTrack = searchParams.get("track");
+
+  const [activeTrack, setActiveTrack] = useState<InvestigationTrack>(
+    requestedTrack === "misinformation" ? "misinformation" : "deepfake"
+  );
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -110,11 +119,11 @@ function NewInvestigationWorkspace() {
     return () => unsub();
   }, [targetJobId, targetJobStatus]);
 
-  async function handleSubmitMedia(file: File, caption?: string) {
+  async function handleSubmitMedia(file: File, caption?: string, mode: AnalysisMode = "auto") {
     setErrorMsg(null);
     setSubmitting(true);
     try {
-      const res = await submitMediaAnalysis({ file, caption });
+      const res = await submitMediaAnalysis({ file, caption, analysis_mode: mode });
       setActiveTargetJob(null);
       setActiveMediaJobId(res.job_id);
       setActiveView("case");
@@ -125,11 +134,11 @@ function NewInvestigationWorkspace() {
     }
   }
 
-  async function handleSubmitUrl(url: string, caption?: string) {
+  async function handleSubmitUrl(url: string, caption?: string, mode: AnalysisMode = "auto") {
     setErrorMsg(null);
     setSubmitting(true);
     try {
-      const res = await submitUrlAnalysis({ url, caption });
+      const res = await submitUrlAnalysis({ url, caption, analysis_mode: mode });
       setActiveTargetJob(null);
       setActiveMediaJobId(res.job_id);
       setActiveView("case");
@@ -140,11 +149,11 @@ function NewInvestigationWorkspace() {
     }
   }
 
-  async function handleSubmitTextClaim(claim: string) {
+  async function handleSubmitTextClaim(claim: string, mode: AnalysisMode = "misinformation") {
     setErrorMsg(null);
     setSubmitting(true);
     try {
-      const res = await submitMediaAnalysis({ caption: claim });
+      const res = await submitMediaAnalysis({ caption: claim, analysis_mode: mode });
       setActiveTargetJob(null);
       setActiveMediaJobId(res.job_id);
       setActiveView("case");
@@ -222,6 +231,8 @@ function NewInvestigationWorkspace() {
     <div className="space-y-6 min-w-0">
       <div id="investigation-hub">
         <UnifiedInvestigationInput
+          activeTrack={activeTrack}
+          onTrackChange={setActiveTrack}
           submitting={submitting}
           onSubmitMedia={handleSubmitMedia}
           onSubmitUrl={handleSubmitUrl}
@@ -302,6 +313,7 @@ function NewInvestigationWorkspace() {
               report={activeReport}
               onReportUpdated={setActiveReport}
               onAddClaimContext={() => {
+                setActiveTrack("misinformation");
                 document.getElementById("investigation-hub")?.scrollIntoView({ behavior: "smooth" });
               }}
               onUploadOriginalClick={() => {

@@ -67,32 +67,48 @@ class ModelRegistry:
         self._audio_bundle: tuple[Any, Any, int, str] | None = None
         self._asr_pipe: Any | None = None
         self._face_cascade: Any | None = None
+        self._profile_cascade: Any | None = None
 
     def _detect_face_crops(self, orig_bgr: np.ndarray) -> list[Image.Image]:
-        """Detect frontal faces and return tight +25%-margin RGB crops for precision deepfake checks."""
+        """Detect frontal/profile faces and return tight +25%-margin RGB crops for precision checks."""
         try:
             if self._face_cascade is None:
                 cascade_path = str(Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml")
                 self._face_cascade = cv2.CascadeClassifier(cascade_path)
-            if self._face_cascade.empty():
-                return []
+            if self._profile_cascade is None:
+                profile_path = str(Path(cv2.data.haarcascades) / "haarcascade_profileface.xml")
+                self._profile_cascade = cv2.CascadeClassifier(profile_path)
             gray = cv2.cvtColor(orig_bgr, cv2.COLOR_BGR2GRAY)
             h, w = gray.shape[:2]
             min_sz = max(40, int(min(h, w) * 0.08))
-            boxes = self._face_cascade.detectMultiScale(
-                gray,
-                scaleFactor=1.12,
-                minNeighbors=5,
-                minSize=(min_sz, min_sz),
-            )
+
+            boxes: list[tuple[int, int, int, int]] = []
+            if self._face_cascade is not None and not self._face_cascade.empty():
+                detected = self._face_cascade.detectMultiScale(
+                    gray,
+                    scaleFactor=1.12,
+                    minNeighbors=5,
+                    minSize=(min_sz, min_sz),
+                )
+                boxes.extend((int(x), int(y), int(bw), int(bh)) for x, y, bw, bh in detected)
+
+            if not boxes and self._profile_cascade is not None and not self._profile_cascade.empty():
+                prof = self._profile_cascade.detectMultiScale(
+                    gray,
+                    scaleFactor=1.12,
+                    minNeighbors=5,
+                    minSize=(min_sz, min_sz),
+                )
+                boxes.extend((int(x), int(y), int(bw), int(bh)) for x, y, bw, bh in prof)
+
             crops: list[Image.Image] = []
-            for x, y, bw, bh in sorted(list(boxes), key=lambda b: b[2] * b[3], reverse=True)[:2]:
+            for x, y, bw, bh in sorted(boxes, key=lambda b: b[2] * b[3], reverse=True)[:2]:
                 pad_x = int(bw * 0.25)
                 pad_y = int(bh * 0.25)
-                x1 = max(0, int(x) - pad_x)
-                y1 = max(0, int(y) - pad_y)
-                x2 = min(w, int(x + bw) + pad_x)
-                y2 = min(h, int(y + bh) + pad_y)
+                x1 = max(0, x - pad_x)
+                y1 = max(0, y - pad_y)
+                x2 = min(w, x + bw + pad_x)
+                y2 = min(h, y + bh + pad_y)
                 if (x2 - x1) < 32 or (y2 - y1) < 32:
                     continue
                 crop_rgb = cv2.cvtColor(orig_bgr[y1:y2, x1:x2], cv2.COLOR_BGR2RGB)
@@ -100,6 +116,21 @@ class ModelRegistry:
             return crops
         except Exception:
             return []
+
+    def save_primary_face_crop(self, image_path: Path, out_crop_path: Path) -> Path | None:
+        """Save largest detected face crop (+25% margin) for multimodal VLM artifact inspection."""
+        try:
+            orig_bgr = cv2.imread(str(image_path))
+            if orig_bgr is None:
+                return None
+            crops = self._detect_face_crops(orig_bgr)
+            if not crops:
+                return None
+            out_crop_path.parent.mkdir(parents=True, exist_ok=True)
+            crops[0].save(str(out_crop_path), format="JPEG", quality=92)
+            return out_crop_path
+        except Exception:
+            return None
 
     def resolve_device(self) -> torch.device:
         pref = self.settings.device_preference.lower()

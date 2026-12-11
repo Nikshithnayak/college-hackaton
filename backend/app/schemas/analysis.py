@@ -93,6 +93,12 @@ class VisualForensicsInfo(BaseModel):
     ela_url: Optional[str] = None
     fft_url: Optional[str] = None
     saliency_url: Optional[str] = None
+    gemini_visual_probability: Optional[float] = None
+    gemini_visual_verdict: Optional[Literal["real", "fake", "uncertain"]] = None
+    gemini_visual_category: Optional[str] = None
+    gemini_visual_artifacts: list[str] = Field(default_factory=list)
+    gemini_visual_summary: Optional[str] = None
+    multimodal_branch_status: Optional[str] = None
     frame_timeline: list[FrameTimelinePoint] = Field(default_factory=list)
 
 
@@ -180,6 +186,7 @@ class VerdictAxisSummary(BaseModel):
 class AnalysisReport(BaseModel):
     id: str
     created_at: str
+    analysis_mode: Literal["auto", "deepfake", "misinformation"] = "auto"
     source_type: Literal["upload", "url", "extension", "radar"]
     media_type: Literal["image", "audio", "video", "text"]
     media_meta_summary: Optional[str] = None
@@ -242,6 +249,7 @@ class AnalyzeUrlRequest(BaseModel):
     caption: Optional[str] = None
     media_url: Optional[str] = None
     source_type: Literal["url", "extension"] = "url"
+    analysis_mode: Literal["auto", "deepfake", "misinformation"] = "auto"
 
 
 class JobCreateResponse(BaseModel):

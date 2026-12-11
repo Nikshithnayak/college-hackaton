@@ -35,6 +35,15 @@ class _ClaimEvalOutput(BaseModel):
     summary: str = ""
 
 
+class _VisualAuthenticityOutput(BaseModel):
+    verdict: str = "uncertain"  # "real" | "fake" | "uncertain"
+    fake_probability: float = 50.0
+    manipulation_type: str = "uncertain"
+    faces_inspected: int = 0
+    observed_artifacts: list[str] = Field(default_factory=list)
+    summary: str = ""
+
+
 def _extract_json_block(raw_text: str) -> dict[str, Any]:
     text = raw_text.strip()
     fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, flags=re.DOTALL)
@@ -71,10 +80,12 @@ class GeminiReasoner:
         parts: list[types.Part] = []
         for img_path in (image_paths or [])[:4]:
             if img_path.exists():
+                suf = img_path.suffix.lower()
+                mime = "image/png" if suf == ".png" else "image/webp" if suf == ".webp" else "image/jpeg"
                 parts.append(
                     types.Part.from_bytes(
                         data=img_path.read_bytes(),
-                        mime_type="image/jpeg",
+                        mime_type=mime,
                     )
                 )
         if audio_wav_path and audio_wav_path.exists() and audio_wav_path.stat().st_size <= 16 * 1024 * 1024:
@@ -334,10 +345,17 @@ class GeminiReasoner:
         media_score: float | None,
         claim_score: float | None,
         receipts: list[EvidenceReceipt],
+        analysis_mode: str = "auto",
     ) -> tuple[str, list[KeyTakeaway]]:
         """Generate everyday-user explanation citing strictly verified EvidenceReceipt IDs."""
         valid_ids = {r.id for r in receipts}
-        fallback_summary = self._deterministic_summary(verdict_label, media_score, claim_score, receipts)
+        fallback_summary = self._deterministic_summary(
+            verdict_label,
+            media_score,
+            claim_score,
+            receipts,
+            analysis_mode=analysis_mode,
+        )
         fallback_takeaways = [
             KeyTakeaway(statement=f"{r.title}: {r.explanation}", receipt_ids=[r.id])
             for r in receipts[:4]
@@ -350,17 +368,30 @@ class GeminiReasoner:
             f"- [{r.id}] ({r.severity.upper()} | {r.modality}) {r.title}: {r.explanation}"
             for r in receipts
         ]
-        prompt = (
-            "Write a clear, calm, plain-English explanation for an everyday social media user.\n"
-            f"Final 2-Axis Verdict: {verdict_label}\n"
-            f"Media Manipulation Score (0-100): {media_score}\n"
-            f"Claim/Context Misleading Score (0-100): {claim_score}\n\n"
-            "STRICT RULE: Only state facts backed by these verified Evidence Receipts and reference their exact IDs:\n"
-            + "\n".join(receipt_lines)
-            + "\n\nReturn JSON with:\n"
-            "- plain_english_summary: 2 concise sentences explaining what is real, what is manipulated/misleading, and why.\n"
-            "- key_takeaways: 2 to 4 crisp bullet statements, each citing at least one receipt_ids entry from the list above."
-        )
+        if analysis_mode == "deepfake":
+            prompt = (
+                "Write a crisp, high-signal verdict caption explaining WHY this media got its AI / deepfake score.\n"
+                f"Deepfake Verdict: {verdict_label}\n"
+                f"AI / Tampering Risk Score (0-100): {media_score}\n\n"
+                "STRICT RULE: State only concrete visual, facial, audio, compression, frequency, or C2PA provenance reasons backed by these inspected signals. "
+                "Do NOT mention news sources or missing text claims:\n"
+                + "\n".join(receipt_lines)
+                + "\n\nReturn JSON with:\n"
+                "- plain_english_summary: ONE short punchy caption (10-18 words max) stating directly what was detected and why it scored high/low.\n"
+                "- key_takeaways: 2 to 4 short scannable reason tags (under 14 words each), each citing at least one receipt_ids entry."
+            )
+        else:
+            prompt = (
+                "Write a crisp, high-signal verdict caption for a misinformation & evidence check.\n"
+                f"Verdict: {verdict_label}\n"
+                f"Media Manipulation Score (0-100): {media_score}\n"
+                f"Misleading Claim Score (0-100): {claim_score}\n\n"
+                "STRICT RULE: Only state facts backed by these verified Evidence Receipts and cite their IDs:\n"
+                + "\n".join(receipt_lines)
+                + "\n\nReturn JSON with:\n"
+                "- plain_english_summary: ONE crisp caption sentence (12-20 words max) saying directly what happened and why the rate is high or low.\n"
+                "- key_takeaways: 2 to 4 short scannable bullets (under 15 words each), each citing at least one receipt_ids entry."
+            )
 
         try:
             resp = self.client.models.generate_content(
@@ -391,14 +422,98 @@ class GeminiReasoner:
         media_score: float | None,
         claim_score: float | None,
         receipts: list[EvidenceReceipt],
+        *,
+        analysis_mode: str = "auto",
     ) -> str:
         top = next((r for r in receipts if r.severity == "critical"), receipts[0] if receipts else None)
         media_txt = f"Media manipulation risk is {media_score:.0f}/100" if media_score is not None else "No media file analyzed"
+        detail = f" Primary indicator: {top.title}." if top else ""
+        if analysis_mode == "deepfake":
+            return f"Deepfake Assessment: {verdict_label}. {media_txt}.{detail}"
         has_claim_ctx = any(r.modality in {"external", "cross_modal"} for r in receipts)
         claim_txt = (
             f"claim misleading risk is {claim_score:.0f}/100"
             if claim_score is not None
             else ("external claim consensus is inconclusive" if has_claim_ctx else "no text claim provided")
         )
-        detail = f" Primary signal: {top.title}." if top else ""
         return f"Verdict: {verdict_label}. {media_txt} and {claim_txt}.{detail}"
+
+    def analyze_visual_authenticity(
+        self,
+        *,
+        image_paths: list[Path],
+        context_note: str | None = None,
+        media_type: str = "image",
+    ) -> dict[str, Any]:
+        """Use Gemini 2.5 multimodal vision to inspect pixels & face crops for deepfake/AI artifacts."""
+        empty = {
+            "analyzed": False,
+            "verdict": "uncertain",
+            "fake_probability": None,
+            "manipulation_type": "uncertain",
+            "faces_inspected": 0,
+            "observed_artifacts": [],
+            "summary": None,
+        }
+        parts = self._build_media_parts(image_paths=image_paths)
+        if not self.client or not parts:
+            return empty
+
+        prompt = (
+            f"You are an expert digital image & {media_type} forensics examiner.\n"
+            "Inspect the supplied visual frame(s) carefully. When multiple frames are attached, "
+            "they may include zoomed facial crops or video keyframes alongside the main image.\n"
+            + (f"Optional user context/caption: {context_note.strip()[:280]}\n\n" if context_note and context_note.strip() else "\n")
+            + "Examine systematically for visual tampering or AI generation:\n"
+            "1. Facial deepfakes / face-swaps: jawline or hairline blending halos, mismatched skin tone or resolution between face and neck, warped teeth/irises, asymmetric earrings/glasses, unnatural eye specular highlights.\n"
+            "2. Generative AI / diffusion artifacts: waxy plastic skin, anatomically impossible hands/fingers, garbled text/signage, melted background geometry, incoherent reflections or shadows.\n"
+            "3. Splicing / compositing: abrupt edge cutouts, mismatched lighting direction, inconsistent sensor noise or JPEG grain between foreground and background.\n"
+            "4. Authentic photography cues: natural camera optical grain, coherent motion/depth blur, consistent illumination across subjects and background.\n\n"
+            "Be calibrated: ordinary social media JPEG compression or low resolution alone is NOT proof of fakery.\n"
+            "Return strict JSON matching the schema:\n"
+            "- verdict: 'real', 'fake', or 'uncertain'\n"
+            "- fake_probability: integer percentage 0 (clearly authentic real capture) to 100 (clearly AI-generated, face-swapped, or manipulated)\n"
+            "- manipulation_type: one of 'authentic', 'ai_generated', 'deepfake_faceswap', 'manipulated_splice', 'uncertain'\n"
+            "- faces_inspected: integer count of distinct faces inspected (0 if none)\n"
+            "- observed_artifacts: 1 to 4 ultra-short visual cues (under 10 words each) strictly visible in the pixels\n"
+            "- summary: ONE crisp short caption (under 18 words) stating what visual artifacts or natural traits explain the score."
+        )
+
+        try:
+            resp = self.client.models.generate_content(
+                model=self.settings.gemini_model_id,
+                contents=[*parts, prompt],
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=_VisualAuthenticityOutput,
+                    temperature=0.0,
+                ),
+            )
+            parsed = _VisualAuthenticityOutput.model_validate_json(resp.text)
+            verdict = parsed.verdict.strip().lower()
+            if verdict not in {"real", "fake", "uncertain"}:
+                verdict = "uncertain"
+            raw_prob = float(parsed.fake_probability)
+            # Handle accidental 0-1 scale if a model outputs probability instead of 0-100 percent
+            if 0.0 < raw_prob <= 1.0 and raw_prob not in {0.0, 1.0}:
+                raw_prob *= 100.0
+            prob_pct = max(0.0, min(100.0, raw_prob))
+            category = parsed.manipulation_type.strip().lower() or "uncertain"
+            if category not in {"authentic", "ai_generated", "deepfake_faceswap", "manipulated_splice", "uncertain"}:
+                category = "uncertain"
+            artifacts = [a.strip()[:180] for a in parsed.observed_artifacts[:5] if a and a.strip()]
+            return {
+                "analyzed": True,
+                "verdict": verdict,
+                "fake_probability": round(prob_pct / 100.0, 4),
+                "manipulation_type": category,
+                "faces_inspected": max(0, int(parsed.faces_inspected)),
+                "observed_artifacts": artifacts,
+                "summary": parsed.summary.strip()[:500] or None,
+            }
+        except Exception as exc:
+            msg = str(exc)
+            if "API_KEY_INVALID" in msg or "API key not valid" in msg:
+                self.last_key_invalid = True
+            return empty
+

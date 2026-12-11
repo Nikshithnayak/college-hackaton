@@ -231,3 +231,41 @@ export function formatShortDate(iso?: string | null): string {
   if (Number.isNaN(d.getTime())) return String(iso);
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
+
+export function getScoreRate(
+  score?: number | null,
+  scale: "100" | "1" = "100"
+): {
+  pct: number | null;
+  label: string;
+  tone: SemanticTone;
+  barClass: string;
+} {
+  if (score === null || score === undefined || Number.isNaN(score)) {
+    return { pct: null, label: "N/A", tone: "neutral", barClass: "bg-[var(--bd-strong)]" };
+  }
+  const rawPct = scale === "1" ? score * 100 : score;
+  const pct = Math.max(0, Math.min(100, Math.round(rawPct)));
+  if (pct >= 72) {
+    return { pct, label: "HIGH RATE", tone: "danger", barClass: "bg-[var(--red)]" };
+  }
+  if (pct >= 45) {
+    return { pct, label: "MEDIUM RATE", tone: "warn", barClass: "bg-[var(--amb)]" };
+  }
+  return { pct, label: "LOW RATE", tone: "ok", barClass: "bg-[var(--grn)]" };
+}
+
+export function toShortCaption(raw?: string | null, maxLen = 120): string {
+  if (!raw || !raw.trim()) return "";
+  const cleaned = raw
+    .replace(/\bObserved cues:.*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  const firstSentence = cleaned.split(/(?<=[.!?])\s+/)[0] || cleaned;
+  if (firstSentence.length <= maxLen) return firstSentence;
+  const cut = firstSentence.slice(0, maxLen - 1);
+  const lastSpace = cut.lastIndexOf(" ");
+  const safe = lastSpace > Math.floor(maxLen * 0.6) ? cut.slice(0, lastSpace) : cut;
+  return `${safe.trim()}...`;
+}

@@ -157,6 +157,10 @@ def build_signal_matrix(
     """Assemble the calibrated Signal Disagreement Matrix rows."""
     matrix: list[SignalReading] = []
 
+    if visual.analyzed and visual.gemini_visual_probability is not None:
+        s = round(max(0.0, min(1.0, visual.gemini_visual_probability)), 2)
+        matrix.append(SignalReading(name="Gemini 2.5 visual forensics", score=s, reading=_reading(s)))
+
     if visual.analyzed and visual.ml_fake_probability is not None:
         s = round(max(0.0, min(1.0, visual.ml_fake_probability)), 2)
         matrix.append(SignalReading(name="Visual artifacts", score=s, reading=_reading(s)))
@@ -191,6 +195,59 @@ def build_signal_matrix(
     return matrix
 
 
+def build_multimodal_branch_status(
+    visual: VisualForensicsInfo,
+    audio: AudioForensicsInfo,
+) -> str:
+    """Fuse independent visual and audio branch decisions (consistent/inconclusive pattern)."""
+    vis_branch: str | None = None
+    if visual.analyzed:
+        probs = [p for p in (visual.gemini_visual_probability, visual.ml_fake_probability) if p is not None]
+        if visual.gemini_visual_probability is not None and visual.ml_fake_probability is not None:
+            vis_eff = 0.55 * visual.gemini_visual_probability + 0.45 * visual.ml_fake_probability
+        elif probs:
+            vis_eff = probs[0]
+        else:
+            vis_eff = None
+        if vis_eff is not None:
+            if visual.gemini_visual_verdict == "fake" and visual.gemini_visual_probability is not None and visual.gemini_visual_probability >= 0.74:
+                vis_branch = "FAKE"
+            elif vis_eff >= 0.56:
+                vis_branch = "FAKE"
+            elif vis_eff <= 0.38:
+                vis_branch = "REAL"
+            else:
+                vis_branch = "UNCERTAIN"
+
+    aud_branch: str | None = None
+    if audio.analyzed and audio.has_audio_stream and audio.ml_spoof_probability is not None:
+        aud_eff = audio.peak_chunk_probability if audio.peak_chunk_probability is not None else audio.ml_spoof_probability
+        if aud_eff >= 0.56:
+            aud_branch = "FAKE"
+        elif aud_eff <= 0.38:
+            aud_branch = "REAL"
+        else:
+            aud_branch = "UNCERTAIN"
+
+    if vis_branch and aud_branch:
+        if vis_branch == "FAKE" and aud_branch == "FAKE":
+            return "CONSISTENT FAKE"
+        if vis_branch == "REAL" and aud_branch == "REAL":
+            return "CONSISTENT REAL"
+        if (vis_branch == "FAKE" and aud_branch == "REAL") or (vis_branch == "REAL" and aud_branch == "FAKE"):
+            return "INCONCLUSIVE"
+        if vis_branch == "FAKE":
+            return "VISUAL FAKE"
+        if aud_branch == "FAKE":
+            return "AUDIO FAKE"
+        return "INCONCLUSIVE"
+    if vis_branch:
+        return "VISUAL FAKE" if vis_branch == "FAKE" else ("VISUAL REAL" if vis_branch == "REAL" else "INCONCLUSIVE")
+    if aud_branch:
+        return "AUDIO FAKE" if aud_branch == "FAKE" else ("AUDIO REAL" if aud_branch == "REAL" else "INCONCLUSIVE")
+    return "UNANALYZED"
+
+
 def evaluate_calibrated_case(
     *,
     media_type: str,
@@ -208,11 +265,24 @@ def evaluate_calibrated_case(
     """Compute calibrated Casefile verdict with explicit signal agreement, sufficiency, provenance chain, and counterfactuals."""
     # 1. Media Authenticity composite
     visual_comp: float | None = None
-    if visual.analyzed and visual.ml_fake_probability is not None:
-        ml_score = visual.ml_fake_probability * 100.0
+    if visual.analyzed and (visual.ml_fake_probability is not None or visual.gemini_visual_probability is not None):
         ela_score = visual.ela_anomaly_score or 0.0
         fft_score = visual.fft_anomaly_score or 0.0
-        visual_comp = 0.62 * ml_score + 0.22 * ela_score + 0.16 * fft_score
+        gem_score = visual.gemini_visual_probability * 100.0 if visual.gemini_visual_probability is not None else None
+        ml_score = visual.ml_fake_probability * 100.0 if visual.ml_fake_probability is not None else None
+        if gem_score is not None and ml_score is not None:
+            visual_comp = 0.42 * gem_score + 0.34 * ml_score + 0.14 * ela_score + 0.10 * fft_score
+        elif gem_score is not None:
+            visual_comp = 0.72 * gem_score + 0.16 * ela_score + 0.12 * fft_score
+        elif ml_score is not None:
+            visual_comp = 0.62 * ml_score + 0.22 * ela_score + 0.16 * fft_score
+        if (
+            visual_comp is not None
+            and visual.gemini_visual_verdict == "fake"
+            and visual.gemini_visual_probability is not None
+            and visual.gemini_visual_probability >= 0.74
+        ):
+            visual_comp = max(visual_comp, round(0.85 * (visual.gemini_visual_probability * 100.0), 1))
 
     audio_comp: float | None = None
     if audio.analyzed and audio.has_audio_stream and audio.ml_spoof_probability is not None:
@@ -272,7 +342,14 @@ def evaluate_calibrated_case(
 
     media_signal_vals = [
         r.score for r in matrix
-        if r.name in {"Visual artifacts", "Compression (ELA)", "Frequency traces", "Voice clone", "Lip-sync / mouth activity"}
+        if r.name in {
+            "Gemini 2.5 visual forensics",
+            "Visual artifacts",
+            "Compression (ELA)",
+            "Frequency traces",
+            "Voice clone",
+            "Lip-sync / mouth activity",
+        }
     ]
     if len(media_signal_vals) >= 2:
         spread = max(media_signal_vals) - min(media_signal_vals)
@@ -308,7 +385,12 @@ def evaluate_calibrated_case(
     claim_high = claim_score is not None and claim_score >= 58.0
     claim_safe = claim_score is not None and claim_score <= 36.0
     has_claim_context = bool(claims.extracted_claims or claims.ocr_text or audio.transcript)
-    strong_disagreement = signal_agreement < 48.0 and not provenance.ai_generated_asserted
+    strong_detection = provenance.ai_generated_asserted or (
+        visual.gemini_visual_verdict == "fake"
+        and visual.gemini_visual_probability is not None
+        and visual.gemini_visual_probability >= 0.74
+    )
+    strong_disagreement = signal_agreement < 48.0 and not strong_detection
 
     if media_high and claim_high:
         label: VerdictLabel = "Compound Misinformation"

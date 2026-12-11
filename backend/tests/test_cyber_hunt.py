@@ -348,5 +348,163 @@ def test_hunt_run_accepts_json_body(tmp_path: Path) -> None:
         assert "verdict_label" in resp.json()
 
 
+def test_gemini_visual_authenticity_and_error_handling(tmp_path: Path) -> None:
+    from PIL import Image
+    from app.services.verification.gemini_reasoner import GeminiReasoner
+
+    img_path = tmp_path / "sample.png"
+    Image.new("RGB", (64, 64), (120, 40, 200)).save(img_path, format="PNG")
+
+    r = GeminiReasoner(Settings(gemini_api_key="unit-test-key", enable_scheduler=False))
+
+    class _FakeResp:
+        text = (
+            '{"verdict": "fake", "fake_probability": 91.0, '
+            '"manipulation_type": "ai_generated", "faces_inspected": 1, '
+            '"observed_artifacts": ["Asymmetric ear lobes", "Melted background lettering"], '
+            '"summary": "Synthetic diffusion rendering cues detected around face and signage."}'
+        )
+
+    class _FakeModels:
+        @staticmethod
+        def generate_content(**_kwargs):
+            return _FakeResp()
+
+    class _FakeClient:
+        models = _FakeModels()
+
+    r.client = _FakeClient()  # type: ignore[assignment]
+    out = r.analyze_visual_authenticity(image_paths=[img_path], media_type="image")
+    assert out["analyzed"] is True
+    assert out["verdict"] == "fake"
+    assert out["fake_probability"] == 0.91
+    assert out["manipulation_type"] == "ai_generated"
+    assert out["faces_inspected"] == 1
+    assert len(out["observed_artifacts"]) == 2
+
+    # Invalid API key must never raise or leak raw exception into summary
+    class _ErrModels:
+        @staticmethod
+        def generate_content(**_kwargs):
+            raise RuntimeError("400 INVALID_ARGUMENT: API_KEY_INVALID")
+
+    r.client.models = _ErrModels()  # type: ignore[attr-defined]
+    err_out = r.analyze_visual_authenticity(image_paths=[img_path], media_type="image")
+    assert err_out["analyzed"] is False
+    assert err_out["summary"] is None
+    assert r.last_key_invalid is True
+
+
+def test_multimodal_branch_status_and_gemini_verdict_fusion() -> None:
+    from app.schemas.analysis import AudioForensicsInfo, ClaimAnalysisInfo, ProvenanceInfo, VisualForensicsInfo
+    from app.services.scoring.verdict_engine import build_multimodal_branch_status, evaluate_calibrated_case
+
+    assert build_multimodal_branch_status(
+        VisualForensicsInfo(analyzed=True, ml_fake_probability=0.82, gemini_visual_probability=0.88, gemini_visual_verdict="fake"),
+        AudioForensicsInfo(analyzed=True, has_audio_stream=True, ml_spoof_probability=0.79, peak_chunk_probability=0.84),
+    ) == "CONSISTENT FAKE"
+
+    assert build_multimodal_branch_status(
+        VisualForensicsInfo(analyzed=True, ml_fake_probability=0.14, gemini_visual_probability=0.10, gemini_visual_verdict="real"),
+        AudioForensicsInfo(analyzed=True, has_audio_stream=True, ml_spoof_probability=0.18, peak_chunk_probability=0.22),
+    ) == "CONSISTENT REAL"
+
+    assert build_multimodal_branch_status(
+        VisualForensicsInfo(analyzed=True, ml_fake_probability=0.12, gemini_visual_probability=0.15, gemini_visual_verdict="real"),
+        AudioForensicsInfo(analyzed=True, has_audio_stream=True, ml_spoof_probability=0.81, peak_chunk_probability=0.86),
+    ) == "INCONCLUSIVE"
+
+    # Uncompressed modern AI PNG (low ELA/FFT) caught at high conviction by Gemini 2.5
+    cal = evaluate_calibrated_case(
+        media_type="image",
+        source_type="upload",
+        provenance=ProvenanceInfo(),
+        visual=VisualForensicsInfo(
+            analyzed=True,
+            ml_fake_probability=0.40,
+            ela_anomaly_score=6.0,
+            fft_anomaly_score=14.0,
+            gemini_visual_probability=0.92,
+            gemini_visual_verdict="fake",
+            gemini_visual_category="ai_generated",
+        ),
+        audio=AudioForensicsInfo(),
+        claims=ClaimAnalysisInfo(),
+    )
+    assert cal.verdict_label == "Synthetic / Deepfake"
+    assert cal.media_authenticity_score is not None and cal.media_authenticity_score >= 70.0
+    assert any(r.name == "Gemini 2.5 visual forensics" and r.reading == "flag" for r in cal.signal_matrix)
+
+
+def test_analyze_endpoints_accept_deepfake_and_misinformation_modes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+    import app.core.config as cfg_mod
+    import app.api.routes as routes_mod
+    from app.main import create_app
+
+    (tmp_path / "artifacts").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ENABLE_SCHEDULER", "false")
+    monkeypatch.setattr(cfg_mod, "DEFAULT_STORAGE_DIR", tmp_path)
+    cfg_mod.get_settings.cache_clear()
+
+    seen_modes: list[str] = []
+
+    def _fake_pipeline(**kwargs):
+        seen_modes.append(kwargs.get("analysis_mode", ""))
+        return kwargs.get("report_id", "test")
+
+    monkeypatch.setattr(routes_mod, "run_analysis_pipeline", _fake_pipeline)
+    app = create_app()
+    with TestClient(app) as client:
+        r_mis = client.post(
+            "/api/analyze",
+            data={"caption": "Solar flare will shut down internet tomorrow", "analysis_mode": "misinformation"},
+        )
+        assert r_mis.status_code == 200
+        assert "job_id" in r_mis.json()
+
+        r_df = client.post(
+            "/api/analyze/url",
+            json={"url": "https://example.com/sample-clip.mp4", "analysis_mode": "deepfake"},
+        )
+        assert r_df.status_code == 200
+        assert "job_id" in r_df.json()
+
+    assert "misinformation" in seen_modes
+    assert "deepfake" in seen_modes
+    cfg_mod.get_settings.cache_clear()
+
+
+def test_deepfake_summary_omits_claim_language() -> None:
+    from app.schemas.analysis import EvidenceReceipt
+    from app.services.verification.gemini_reasoner import GeminiReasoner
+
+    reasoner = GeminiReasoner(Settings(gemini_api_key=None, enable_scheduler=False))
+    summary, takeaways = reasoner.synthesize_stage_gated_summary(
+        verdict_label="Synthetic / Deepfake",
+        media_score=91.0,
+        claim_score=None,
+        receipts=[
+            EvidenceReceipt(
+                id="R-GEM-VIS",
+                modality="visual",
+                severity="critical",
+                title="Gemini 2.5 Visual Deepfake Inspector",
+                explanation="Waxy diffusion skin texture and warped fingers.",
+            )
+        ],
+        analysis_mode="deepfake",
+    )
+    assert "no text claim provided" not in summary.lower()
+    assert "Deepfake Assessment:" in summary
+    assert len(takeaways) == 1
+
+
+
+
+
 
 

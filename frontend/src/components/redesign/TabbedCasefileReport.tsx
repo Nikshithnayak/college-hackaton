@@ -10,7 +10,7 @@ import {
   FileText,
   ScanSearch
 } from "lucide-react";
-import { SegmentedTabs, StatusPill, parseSubmittedContext } from "@/components/ui/WorkbenchPrimitives";
+import { SegmentedTabs, StatusPill, getScoreRate, parseSubmittedContext, toShortCaption } from "@/components/ui/WorkbenchPrimitives";
 import { getApiBase } from "@/lib/api";
 import type { AnalysisReport } from "@/lib/types";
 import { AuditExportDrawer } from "./AuditExportDrawer";
@@ -19,6 +19,15 @@ import { EvidenceTimeline } from "./EvidenceTimeline";
 import { ForensicCompareSlider } from "./ForensicCompareSlider";
 
 type ReportTab = "overview" | "forensics" | "sources" | "audit";
+
+function parseReceiptScore(receipt: AnalysisReport["receipts"][number]): number | null {
+  const pctMatch = receipt.metric_value?.match(/(\d+(?:\.\d+)?)\s*%/);
+  if (pctMatch) return Number(pctMatch[1]);
+  const rawNumMatch = receipt.metric_value?.match(/^(\d+(?:\.\d+)?)\s*\/\s*100/);
+  if (rawNumMatch) return Number(rawNumMatch[1]);
+  if (receipt.id === "R-C2PA" && receipt.severity === "critical") return 95;
+  return null;
+}
 
 export function TabbedCasefileReport({
   report,
@@ -44,13 +53,21 @@ export function TabbedCasefileReport({
   const mediaSignalCount = report.verdict.signal_matrix.length + report.visual.frame_timeline.length;
 
   const parsedContext = parseSubmittedContext(report.input_caption);
+  const isDeepfakeOnly = report.analysis_mode === "deepfake";
+  const effectiveTab: ReportTab = isDeepfakeOnly && activeTab === "sources" ? "overview" : activeTab;
 
-  const tabs: Array<{ id: ReportTab; label: string; count: number }> = [
-    { id: "overview", label: "Overview & Evidence", count: report.receipts.length },
-    { id: "forensics", label: "Media Forensics & Visuals", count: mediaSignalCount },
-    { id: "sources", label: "Sources, Timeline & Spread", count: report.claims.sources.length },
-    { id: "audit", label: "Audit Trail & Export", count: report.receipts.length }
-  ];
+  const tabs: Array<{ id: ReportTab; label: string; count: number }> = isDeepfakeOnly
+    ? [
+        { id: "overview", label: "Why It Is AI / Deepfake", count: report.receipts.length },
+        { id: "forensics", label: "Deepfake Forensics & Visuals", count: mediaSignalCount },
+        { id: "audit", label: "Provenance & Export", count: report.receipts.length }
+      ]
+    : [
+        { id: "overview", label: "Overview & Evidence", count: report.receipts.length },
+        { id: "forensics", label: "Media Forensics & Visuals", count: mediaSignalCount },
+        { id: "sources", label: "Sources, Timeline & Spread", count: report.claims.sources.length },
+        { id: "audit", label: "Audit Trail & Export", count: report.receipts.length }
+      ];
 
   const isVerified = report.analyst_status === "verified_by_analyst";
 
@@ -64,6 +81,11 @@ export function TabbedCasefileReport({
           <span className="truncate">{report.media_meta_summary || report.media_type}</span>
           <span>·</span>
           <span className="case-mono">{new Date(report.created_at).toLocaleDateString()}</span>
+          {report.analysis_mode && report.analysis_mode !== "auto" && (
+            <StatusPill tone="neutral" className="case-mono">
+              {report.analysis_mode === "deepfake" ? "Multimodal Deepfake" : "Misinformation & Evidence"}
+            </StatusPill>
+          )}
           {report.scraping_method && (
             <StatusPill tone="info" className="case-mono">
               {report.scraping_method}
@@ -125,21 +147,21 @@ export function TabbedCasefileReport({
         onUploadOriginalClick={onUploadOriginalClick}
       />
 
-      {/* 4-Tab Workspace Navigation */}
+      {/* Workspace Navigation */}
       <SegmentedTabs
         tabs={tabs}
-        activeTab={activeTab}
+        activeTab={effectiveTab}
         onChange={setActiveTab}
         ariaLabel="Investigation report sections"
       />
 
-      {/* Tab 1: Overview & Evidence */}
-      {activeTab === "overview" && (
+      {/* Tab 1: Overview */}
+      {effectiveTab === "overview" && (
         <div className="grid grid-cols-1 lg:grid-cols-[0.95fr_1.35fr] gap-4 items-start min-w-0">
           <div className="space-y-3.5 min-w-0">
             <div className="case-card p-4 space-y-3 min-w-0">
               <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--mut)]">
-                <span>Submitted Evidence</span>
+                <span>{isDeepfakeOnly ? "Inspected Media" : "Submitted Evidence"}</span>
                 <span className="case-mono uppercase text-[11px]">{report.media_type}</span>
               </div>
 
@@ -166,7 +188,20 @@ export function TabbedCasefileReport({
                 </div>
               )}
 
-              {parsedContext.primaryClaim ? (
+              {isDeepfakeOnly ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--mut)]">
+                  {report.visual.gemini_visual_category && (
+                    <span className="case-mono rounded border border-[var(--bd)] bg-[var(--sub)] px-2 py-0.5">
+                      Category: {report.visual.gemini_visual_category.replaceAll("_", " ")}
+                    </span>
+                  )}
+                  {report.visual.model_used && (
+                    <span className="case-mono rounded border border-[var(--bd)] bg-[var(--sub)] px-2 py-0.5 truncate max-w-full">
+                      Detector: {report.visual.model_used}
+                    </span>
+                  )}
+                </div>
+              ) : parsedContext.primaryClaim ? (
                 <div className="rounded-lg border border-[var(--bd)] bg-[var(--sub)] p-3 space-y-1.5 min-w-0 overflow-hidden">
                   <div className="text-[11px] font-medium text-[var(--mut)]">Submitted Claim / Title</div>
                   <p className="m-0 text-sm text-[var(--fg)] leading-relaxed break-words">
@@ -191,7 +226,7 @@ export function TabbedCasefileReport({
               )}
             </div>
 
-            {(report.audio.transcript || report.claims.ocr_text || parsedContext.extractedTranscriptSnippet) && (
+            {!isDeepfakeOnly && (report.audio.transcript || report.claims.ocr_text || parsedContext.extractedTranscriptSnippet) && (
               <div className="case-card p-4 space-y-2 min-w-0">
                 <button
                   type="button"
@@ -235,55 +270,116 @@ export function TabbedCasefileReport({
           </div>
 
           <div className="case-card p-4 space-y-3 min-w-0">
-            <h3 className="m-0 text-sm font-semibold text-[var(--fg)]">Evidence Analysis</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="m-0 text-sm font-semibold text-[var(--fg)]">
+                {isDeepfakeOnly ? "Detection Scores & Short Reasons" : "Evidence Breakdown"}
+              </h3>
+              <span className="case-mono text-[11px] text-[var(--mut)]">
+                {report.receipts.length} {isDeepfakeOnly ? "checks" : "sources & signals"}
+              </span>
+            </div>
+
+            {isDeepfakeOnly && report.visual.gemini_visual_artifacts && report.visual.gemini_visual_artifacts.length > 0 && (
+              <div className="rounded-lg border border-[var(--bd)] bg-[var(--sub)]/70 p-3 space-y-1.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--mut)]">
+                  Key AI Visual Cues
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {report.visual.gemini_visual_artifacts.map((cue, idx) => (
+                    <span
+                      key={idx}
+                      className="rounded-md border border-[var(--bd)] bg-[var(--card)] px-2.5 py-1 text-xs text-[var(--fg)]"
+                    >
+                      {toShortCaption(cue, 78)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {report.receipts.length === 0 ? (
               <p className="m-0 text-xs text-[var(--mut)]">
-                No forensic receipt was generated. The submission is not evidence-complete.
+                {isDeepfakeOnly
+                  ? "No deepfake signal telemetry recorded."
+                  : "No forensic receipt was generated. The submission is not evidence-complete."}
               </p>
             ) : (
               <div className="space-y-2">
-                {report.receipts.slice(0, 10).map((receipt) => (
-                  <div key={receipt.id} className="rounded-lg border border-[var(--bd)] bg-[var(--sub)] p-3 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="case-mono text-[11px] font-semibold text-[var(--fg)]">{receipt.id}</span>
-                      <StatusPill
-                        tone={
-                          receipt.severity === "critical"
-                            ? "danger"
-                            : receipt.severity === "warning"
-                            ? "warn"
-                            : "neutral"
-                        }
-                      >
-                        {receipt.severity}
-                      </StatusPill>
+                {[...report.receipts]
+                  .sort((a, b) => {
+                    const sevWeight = { critical: 3, warning: 2, info: 1 } as const;
+                    const sDiff = (sevWeight[b.severity] || 0) - (sevWeight[a.severity] || 0);
+                    if (sDiff !== 0) return sDiff;
+                    return (parseReceiptScore(b) ?? -1) - (parseReceiptScore(a) ?? -1);
+                  })
+                  .slice(0, 10)
+                  .map((receipt) => {
+                  const parsedNum = parseReceiptScore(receipt);
+                  const rate = getScoreRate(parsedNum, "100");
+                  const rateTone =
+                    parsedNum !== null
+                      ? rate.tone
+                      : receipt.severity === "critical"
+                      ? "danger"
+                      : receipt.severity === "warning"
+                      ? "warn"
+                      : "neutral";
+                  const badgeLabel =
+                    parsedNum !== null
+                      ? `${rate.pct}% · ${rate.label}`
+                      : receipt.metric_value || (receipt.severity === "critical" ? "FLAGGED" : receipt.severity.toUpperCase());
+
+                  return (
+                    <div key={receipt.id} className="rounded-lg border border-[var(--bd)] bg-[var(--sub)] p-3 space-y-1.5 min-w-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <span className="text-xs font-semibold text-[var(--fg)] truncate">{receipt.title}</span>
+                          <span className="case-mono text-[10px] text-[var(--mut)] shrink-0">{receipt.id}</span>
+                        </div>
+                        <StatusPill tone={rateTone} className="case-mono shrink-0">
+                          {badgeLabel}
+                        </StatusPill>
+                      </div>
+
+                      {parsedNum !== null && (
+                        <div className="h-1 w-full rounded-full bg-[var(--bd)] overflow-hidden">
+                          <div
+                            className={`h-full ${rate.barClass} transition-all duration-300`}
+                            style={{ width: `${Math.max(4, rate.pct ?? 0)}%` }}
+                          />
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="m-0 text-xs text-[var(--mut)] leading-snug flex-1 min-w-[180px]">
+                          {toShortCaption(receipt.explanation, 118)}
+                        </p>
+                        {!isDeepfakeOnly && receipt.source_url && (
+                          <a
+                            href={receipt.source_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--acc)] hover:underline shrink-0"
+                          >
+                            Source
+                            <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          </a>
+                        )}
+                      </div>
                     </div>
-                    <div className="mt-1.5 text-xs font-medium text-[var(--fg)]">{receipt.title}</div>
-                    <p className="m-0 mt-1 text-xs text-[var(--mut)] leading-relaxed">{receipt.explanation}</p>
-                    {receipt.source_url && (
-                      <a
-                        href={receipt.source_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-[var(--acc)] hover:underline break-all"
-                      >
-                        View evidence source
-                        <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      </a>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
         </div>
       )}
 
-      {activeTab === "forensics" && <ForensicCompareSlider report={report} />}
+      {effectiveTab === "forensics" && <ForensicCompareSlider report={report} />}
 
-      {activeTab === "sources" && <EvidenceTimeline report={report} />}
+      {!isDeepfakeOnly && effectiveTab === "sources" && <EvidenceTimeline report={report} />}
 
-      {activeTab === "audit" && <AuditExportDrawer report={report} onReportUpdated={onReportUpdated} />}
+      {effectiveTab === "audit" && <AuditExportDrawer report={report} onReportUpdated={onReportUpdated} />}
     </div>
   );
 }
