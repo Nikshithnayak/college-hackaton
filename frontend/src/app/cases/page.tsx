@@ -22,6 +22,7 @@ import {
   SegmentedTabs,
   StatusPill,
   formatShortDate,
+  getScoreRate,
   parseSubmittedContext
 } from "@/components/ui/WorkbenchPrimitives";
 import {
@@ -42,10 +43,14 @@ import type {
 
 type LibraryTab = "media" | "entities" | "cyber";
 
-function getVerdictTone(stamp?: string | null) {
-  const s = (stamp || "").toUpperCase();
-  if (s.includes("MANIPULATION") || s.includes("REFUTED") || s.includes("FAKE")) return "danger" as const;
-  if (s.includes("SUPPORTED")) return "ok" as const;
+function getVerdictTone(stamp?: string | null, label?: string | null) {
+  const s = `${stamp || ""} ${label || ""}`.toUpperCase();
+  if (s.includes("MANIPULATION") || s.includes("COMPOUND") || s.includes("SYNTHETIC") || s.includes("REFUTED") || s.includes("FAKE")) {
+    return "danger" as const;
+  }
+  if (s.includes("SUPPORTED") || s.includes("NO MANIPULATION") || s.includes("VERIFIED AUTHENTIC")) {
+    return "ok" as const;
+  }
   return "warn" as const;
 }
 
@@ -177,9 +182,12 @@ function CaseLibraryInner() {
               className="flex items-center gap-2 flex-1 min-w-[220px] max-w-md"
             >
               <div className="relative flex-1 min-w-0">
-                <Search className="h-3.5 w-3.5 text-[var(--mut)] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="h-3.5 w-3.5 text-[var(--mut)] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
                 <input
+                  id="cases-search"
+                  name="casesSearch"
                   type="search"
+                  aria-label="Search saved case files"
                   value={query}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -200,21 +208,27 @@ function CaseLibraryInner() {
 
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex flex-wrap gap-1 text-xs">
-                {["All", "SUPPORTED", "MANIPULATION", "REFUTED", "INSUFFICIENT"].map((v) => (
+                {[
+                  { id: "All", label: "All" },
+                  { id: "Authentic", label: "Authentic" },
+                  { id: "Synthetic", label: "AI / Deepfake" },
+                  { id: "Out-of-Context", label: "Misleading" },
+                  { id: "Inconclusive", label: "Inconclusive" }
+                ].map((opt) => (
                   <button
-                    key={v}
+                    key={opt.id}
                     type="button"
                     onClick={() => {
-                      setVerdict(v);
-                      loadLibrary(query, v);
+                      setVerdict(opt.id);
+                      loadLibrary(query, opt.id);
                     }}
                     className={`cursor-pointer rounded-md border px-2.5 py-1 font-medium transition-colors ${
-                      verdict === v
+                      verdict === opt.id
                         ? "bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]"
                         : "border-[var(--bd)] bg-[var(--card)] text-[var(--mut)] hover:text-[var(--fg)]"
                     }`}
                   >
-                    {v === "All" ? "All" : v}
+                    {opt.label}
                   </button>
                 ))}
               </div>
@@ -259,7 +273,7 @@ function CaseLibraryInner() {
                     <th className="py-2.5 px-3">Subject / Claim</th>
                     <th className="py-2.5 px-3">Modality</th>
                     <th className="py-2.5 px-3">Assessment</th>
-                    <th className="py-2.5 px-3">Media Risk</th>
+                    <th className="py-2.5 px-3">Risk Rate</th>
                     <th className="py-2.5 px-3">Captured</th>
                     <th className="py-2.5 px-3 text-right">Action</th>
                   </tr>
@@ -299,12 +313,23 @@ function CaseLibraryInner() {
                           {rep.media_type}
                         </td>
                         <td className="py-2.5 px-3 whitespace-nowrap">
-                          <StatusPill tone={getVerdictTone(rep.verdict_stamp)}>{rep.verdict_label}</StatusPill>
+                          <StatusPill tone={getVerdictTone(rep.verdict_stamp, rep.verdict_label)}>{rep.verdict_label}</StatusPill>
                         </td>
-                        <td className="py-2.5 px-3 case-mono text-[var(--fg)] whitespace-nowrap">
-                          {rep.media_authenticity_score !== null && rep.media_authenticity_score !== undefined
-                            ? `${Math.round(rep.media_authenticity_score)}/100`
-                            : "—"}
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {(() => {
+                            const primaryScore =
+                              rep.media_authenticity_score !== null && rep.media_authenticity_score !== undefined
+                                ? rep.media_authenticity_score
+                                : rep.claim_veracity_score;
+                            const rate = getScoreRate(primaryScore, "100");
+                            return rate.pct !== null ? (
+                              <StatusPill tone={rate.tone} className="case-mono">
+                                {rate.pct}% · {rate.label}
+                              </StatusPill>
+                            ) : (
+                              <span className="case-mono text-[var(--mut)]">—</span>
+                            );
+                          })()}
                         </td>
                         <td className="py-2.5 px-3 case-mono text-[var(--mut)] whitespace-nowrap">
                           {formatShortDate(rep.created_at)}
@@ -352,8 +377,21 @@ function CaseLibraryInner() {
 
                       <div className="p-4 space-y-2">
                         <div className="flex items-center justify-between gap-2">
-                          <StatusPill tone={getVerdictTone(rep.verdict_stamp)}>{rep.verdict_label}</StatusPill>
-                          <span className="case-mono text-[11px] text-[var(--mut)]">#{rep.id}</span>
+                          <StatusPill tone={getVerdictTone(rep.verdict_stamp, rep.verdict_label)}>{rep.verdict_label}</StatusPill>
+                          {(() => {
+                            const primaryScore =
+                              rep.media_authenticity_score !== null && rep.media_authenticity_score !== undefined
+                                ? rep.media_authenticity_score
+                                : rep.claim_veracity_score;
+                            const rate = getScoreRate(primaryScore, "100");
+                            return rate.pct !== null ? (
+                              <StatusPill tone={rate.tone} className="case-mono">
+                                {rate.pct}%
+                              </StatusPill>
+                            ) : (
+                              <span className="case-mono text-[11px] text-[var(--mut)]">#{rep.id}</span>
+                            );
+                          })()}
                         </div>
                         <h2 className="text-sm font-semibold text-[var(--fg)] line-clamp-2 m-0 leading-snug">
                           {parsed.primaryClaim || `${rep.media_type} inspection`}

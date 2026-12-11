@@ -98,11 +98,13 @@ def generate_casefile_pdf(
     r, g, b = _stamp_rgb(tone)
 
     # Case metadata block
+    is_deepfake_only = report.get("analysis_mode") == "deepfake"
+    mode_lbl = "Multimodal Deepfake Track" if is_deepfake_only else "Misinformation & Evidence Track"
     pdf.set_font("Courier", "B", 10)
     pdf.set_text_color(26, 25, 22)
     pdf.write_block(
         6,
-        f"CASE #{str(report.get('id', ''))[:12]}   |   {report.get('media_meta_summary') or report.get('media_type', '').upper()}",
+        f"CASE #{str(report.get('id', ''))[:12]}   |   {report.get('media_meta_summary') or report.get('media_type', '').upper()}   |   {mode_lbl}",
     )
 
     pdf.set_font("Courier", "", 8)
@@ -255,12 +257,29 @@ def generate_casefile_pdf(
             pdf.image(str(img_p), x=x_pos, y=y_img, w=draw_w, h=draw_h)
         pdf.set_xy(pdf.l_margin, y_img + tallest + 4.0)
 
-    # Evidence Receipts & External Sources
+    # Gemini 2.5 Visual Deepfake Cues + Forensic Receipts / Sources
+    vis = report.get("visual") or {}
+    gem_cues = vis.get("gemini_visual_artifacts") or []
+    if gem_cues:
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Courier", "B", 10)
+        pdf.cell(pdf.epw, 6, "GEMINI 2.5 VISUAL REASONS", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_font("Helvetica", "", 9.2)
+        for cue in gem_cues[:5]:
+            pdf.write_block(4.8, f"* {cue}")
+        pdf.ln(2)
+
     receipts = report.get("receipts") or []
     if receipts:
         pdf.set_x(pdf.l_margin)
         pdf.set_font("Courier", "B", 10)
-        pdf.cell(pdf.epw, 6, "AUDIT EVIDENCE RECEIPTS", new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(
+            pdf.epw,
+            6,
+            "AI & DEEPFAKE DETECTION BREAKDOWN" if is_deepfake_only else "AUDIT EVIDENCE RECEIPTS",
+            new_x="LMARGIN",
+            new_y="NEXT",
+        )
         for rec in receipts[:12]:
             metric = f" [{rec.get('metric_value')}]" if rec.get("metric_value") else ""
             pdf.set_font("Courier", "B", 8.5)

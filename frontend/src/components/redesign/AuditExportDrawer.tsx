@@ -143,6 +143,8 @@ export function AuditExportDrawer({
           </div>
 
           <textarea
+            id="analyst-review-note"
+            name="analystReviewNote"
             rows={2}
             value={analystNote}
             onChange={(e) => setAnalystNote(e.target.value)}

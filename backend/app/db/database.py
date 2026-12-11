@@ -500,9 +500,27 @@ class Database:
                 params.extend([like_pat, like_pat, like_pat])
 
             clean_verdict = (verdict or "").strip()
-            if clean_verdict and clean_verdict.lower() != "all":
-                where_clauses.append("(COALESCE(l.verdict_stamp, r.verdict_label) LIKE ? OR r.verdict_label LIKE ?)")
-                params.extend([f"%{clean_verdict}%", f"%{clean_verdict}%"])
+            v_low = clean_verdict.lower()
+            if v_low and v_low != "all":
+                if v_low == "authentic":
+                    where_clauses.append(
+                        "(r.verdict_label = 'Verified Authentic' OR COALESCE(l.verdict_stamp, '') LIKE '%SUPPORTED%' OR COALESCE(l.verdict_stamp, '') LIKE '%NO MANIPULATION%')"
+                    )
+                elif v_low == "synthetic":
+                    where_clauses.append(
+                        "(r.verdict_label IN ('Synthetic / Deepfake', 'Compound Misinformation') OR COALESCE(l.verdict_stamp, '') LIKE '%MANIPULATION%' OR COALESCE(l.verdict_stamp, '') LIKE '%COMPOUND%')"
+                    )
+                elif v_low == "out-of-context":
+                    where_clauses.append(
+                        "(r.verdict_label IN ('Out-of-Context / Cheapfake', 'Compound Misinformation') OR COALESCE(l.verdict_stamp, '') LIKE '%FALSE CONTEXT%' OR COALESCE(l.verdict_stamp, '') LIKE '%REFUTED%')"
+                    )
+                elif v_low == "inconclusive":
+                    where_clauses.append(
+                        "(r.verdict_label = 'Unverified / Inconclusive' OR COALESCE(l.verdict_stamp, '') LIKE '%INSUFFICIENT%')"
+                    )
+                else:
+                    where_clauses.append("(COALESCE(l.verdict_stamp, r.verdict_label) LIKE ? OR r.verdict_label LIKE ?)")
+                    params.extend([f"%{clean_verdict}%", f"%{clean_verdict}%"])
 
             clean_mod = (modality or "").strip().lower()
             if clean_mod and clean_mod != "all":

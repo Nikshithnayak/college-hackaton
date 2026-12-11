@@ -140,8 +140,11 @@ function CompareWorkspace() {
                 </span>
                 <span className="text-[11px] text-[var(--mut)] mt-0.5">PNG, JPG, WebP</span>
                 <input
+                  id="compare-ref-a-file"
+                  name="compareRefAFile"
                   type="file"
                   accept="image/*"
+                  aria-label="Choose Reference Image A"
                   className="hidden"
                   onChange={(e) => setFileA(e.target.files?.[0] || null)}
                 />
@@ -149,6 +152,8 @@ function CompareWorkspace() {
             ) : (
               <div className="space-y-2">
                 <select
+                  id="compare-case-select"
+                  name="compareCaseSelect"
                   value={selectedCaseId}
                   onChange={(e) => setSelectedCaseId(e.target.value)}
                   aria-label="Select saved case as Reference A"
@@ -162,7 +167,10 @@ function CompareWorkspace() {
                   ))}
                 </select>
                 <input
+                  id="compare-case-id"
+                  name="compareCaseId"
                   type="text"
+                  aria-label="Case ID for Reference A"
                   value={selectedCaseId}
                   onChange={(e) => setSelectedCaseId(e.target.value)}
                   placeholder="Or paste Case ID directly"
@@ -184,8 +192,11 @@ function CompareWorkspace() {
               </span>
               <span className="text-[11px] text-[var(--mut)] mt-0.5">PNG, JPG, WebP</span>
               <input
+                id="compare-copy-b-file"
+                name="compareCopyBFile"
                 type="file"
                 accept="image/*"
+                aria-label="Choose Suspect Image B"
                 className="hidden"
                 onChange={(e) => setFileB(e.target.files?.[0] || null)}
               />

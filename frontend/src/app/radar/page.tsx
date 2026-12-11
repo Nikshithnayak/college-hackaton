@@ -205,8 +205,10 @@ function RadarHubInner() {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-[190px_1fr_110px_auto] gap-2.5 items-end text-xs">
               <div>
-                <label className="block font-medium text-[var(--mut)] mb-1">Monitor Type</label>
+                <label htmlFor="radar-wl-type" className="block font-medium text-[var(--mut)] mb-1">Monitor Type</label>
                 <select
+                  id="radar-wl-type"
+                  name="radarWatchType"
                   value={wlType}
                   onChange={(e) => setWlType(e.target.value as "domain_brand" | "target_qid")}
                   className="w-full rounded-lg border border-[var(--bd)] bg-[var(--sub)] px-2.5 py-2 text-[var(--fg)]"
@@ -216,8 +218,10 @@ function RadarHubInner() {
                 </select>
               </div>
               <div>
-                <label className="block font-medium text-[var(--mut)] mb-1">Domain or Subject Name</label>
+                <label htmlFor="radar-wl-query" className="block font-medium text-[var(--mut)] mb-1">Domain or Subject Name</label>
                 <input
+                  id="radar-wl-query"
+                  name="radarWatchQuery"
                   type="text"
                   value={wlQuery}
                   onChange={(e) => setWlQuery(e.target.value)}
@@ -226,8 +230,10 @@ function RadarHubInner() {
                 />
               </div>
               <div>
-                <label className="block font-medium text-[var(--mut)] mb-1">Interval (min)</label>
+                <label htmlFor="radar-wl-interval" className="block font-medium text-[var(--mut)] mb-1">Interval (min)</label>
                 <input
+                  id="radar-wl-interval"
+                  name="radarWatchInterval"
                   type="number"
                   min={5}
                   max={1440}
@@ -355,14 +361,20 @@ function RadarHubInner() {
 
           <form onSubmit={handleQuickEntityLookup} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2.5 text-xs">
             <input
+              id="radar-entity-query"
+              name="radarEntityQuery"
               type="text"
+              aria-label="Person or organization name"
               value={entityQuery}
               onChange={(e) => setEntityQuery(e.target.value)}
               placeholder="Person or organization name"
               className="rounded-lg border border-[var(--bd)] bg-[var(--sub)] px-3 py-2 text-[var(--fg)]"
             />
             <input
+              id="radar-entity-context"
+              name="radarEntityContext"
               type="text"
+              aria-label="Role or region optional"
               value={entityContext}
               onChange={(e) => setEntityContext(e.target.value)}
               placeholder="Role or region (optional)"
@@ -413,7 +425,10 @@ function RadarHubInner() {
 
           <form onSubmit={handleQuickCyberRun} className="space-y-2.5">
             <textarea
+              id="radar-hunt-query"
+              name="radarHuntQuery"
               rows={3}
+              aria-label="Suspicious link, domain, IP, hash, CVE, or phishing message"
               value={huntQuery}
               onChange={(e) => setHuntQuery(e.target.value)}
               placeholder="Paste suspicious link, domain, IP, hash, CVE, or full phishing message"

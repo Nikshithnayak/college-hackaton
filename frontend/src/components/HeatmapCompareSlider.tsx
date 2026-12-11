@@ -139,6 +139,8 @@ export function HeatmapCompareSlider({
           <div className="case-sans flex items-center gap-3">
             <span className="text-xs text-[var(--mut)] shrink-0">Overlay</span>
             <input
+              id="forensic-comparison-slider"
+              name="forensicComparisonSlider"
               type="range"
               min={0}
               max={100}

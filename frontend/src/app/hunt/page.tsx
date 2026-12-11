@@ -222,15 +222,18 @@ function HuntWorkbenchInner() {
           </div>
 
           <div className="space-y-3 min-w-0">
-            <label className="block text-xs font-medium text-[var(--mut)]">
+            <div className="block text-xs font-medium text-[var(--mut)]">
               Screenshot or QR image (optional)
-            </label>
+            </div>
             <label className="cursor-pointer flex items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--bd-strong)] bg-[var(--sub)] p-4 text-xs text-[var(--mut)] hover:border-[var(--acc)] transition-colors">
               <Upload className="h-4 w-4 shrink-0" />
               <span className="truncate">{file ? file.name : "Upload chat screenshot or QR code"}</span>
               <input
+                id="hunt-image-file"
+                name="huntImageFile"
                 type="file"
                 accept="image/*"
+                aria-label="Upload chat screenshot or QR code"
                 className="hidden"
                 onChange={(e) => setFile(e.target.files?.[0] || null)}
               />
@@ -239,6 +242,8 @@ function HuntWorkbenchInner() {
             <div className="flex flex-wrap gap-3 text-xs text-[var(--fg-sec)]">
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
+                  id="hunt-typosquats"
+                  name="huntTyposquats"
                   type="checkbox"
                   checked={includeTyposquats}
                   onChange={(e) => setIncludeTyposquats(e.target.checked)}
@@ -247,6 +252,8 @@ function HuntWorkbenchInner() {
               </label>
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
+                  id="hunt-debate"
+                  name="huntDebate"
                   type="checkbox"
                   checked={runDebate}
                   onChange={(e) => setRunDebate(e.target.checked)}

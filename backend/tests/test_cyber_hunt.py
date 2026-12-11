@@ -503,6 +503,67 @@ def test_deepfake_summary_omits_claim_language() -> None:
     assert len(takeaways) == 1
 
 
+def test_deepfake_exports_and_verdict_filters(tmp_path: Path) -> None:
+    from app.services.reports.dossier_pdf import generate_casefile_pdf
+    from app.services.reports.proof_card import generate_proof_card_png
+
+    rep = {
+        "id": "df-exp-1",
+        "created_at": "2026-12-11T00:00:00+00:00",
+        "analysis_mode": "deepfake",
+        "source_type": "upload",
+        "media_type": "image",
+        "sha256_hash": "b" * 64,
+        "report_url": "http://localhost:3000/report/df-exp-1",
+        "proof_card_url": "http://localhost:8000/api/reports/df-exp-1/proof-card.png",
+        "verdict": {
+            "verdict_label": "Synthetic / Deepfake",
+            "verdict_stamp": "MANIPULATION INDICATED",
+            "stamp_tone": "red",
+            "media_authenticity_score": 92.0,
+            "claim_veracity_score": None,
+            "confidence": 88.0,
+            "evidence_sufficiency": 85.0,
+            "signal_agreement": 72.0,
+            "provenance_integrity": 75.0,
+            "plain_english_summary": "Synthetic rendering with AI metadata.",
+            "signal_matrix": [],
+            "provenance_chain": [],
+            "counterfactuals": [],
+        },
+        "visual": {
+            "analyzed": True,
+            "gemini_visual_probability": 0.99,
+            "multimodal_branch_status": "VISUAL FAKE",
+            "gemini_visual_artifacts": ["Synthetic 3D lighting", "Digital grid background"],
+        },
+        "receipts": [],
+    }
+    png_bytes = generate_proof_card_png(rep)
+    assert png_bytes[:8] == b"\x89PNG\r\n\x1a\n"
+    pdf_bytes = generate_casefile_pdf(rep)
+    assert pdf_bytes[:4] == b"%PDF"
+
+    db = Database(tmp_path / "flt.db")
+    db.save_report(rep)
+    db.save_report({
+        **rep,
+        "id": "mis-exp-2",
+        "analysis_mode": "misinformation",
+        "media_type": "text",
+        "verdict": {
+            **rep["verdict"],
+            "verdict_label": "Out-of-Context / Cheapfake",
+            "verdict_stamp": "AUTHENTIC MEDIA · FALSE CONTEXT",
+            "media_authenticity_score": None,
+            "claim_veracity_score": 95.0,
+        },
+    })
+    assert [r["id"] for r in db.list_reports(verdict="Synthetic")] == ["df-exp-1"]
+    assert [r["id"] for r in db.list_reports(verdict="Out-of-Context")] == ["mis-exp-2"]
+
+
+
 
 
 

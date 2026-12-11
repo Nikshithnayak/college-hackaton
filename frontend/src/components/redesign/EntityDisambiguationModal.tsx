@@ -74,6 +74,8 @@ export function EntityDisambiguationModal({
         {/* Refine Context Strip */}
         <div className="flex flex-wrap gap-2">
           <input
+            id="entity-refine-context"
+            name="entityRefineContext"
             type="text"
             value={contextInput}
             onChange={(e) => setContextInput(e.target.value)}

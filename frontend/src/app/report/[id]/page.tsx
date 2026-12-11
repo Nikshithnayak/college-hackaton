@@ -51,7 +51,16 @@ export default function ReportDetailPage() {
         <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Case Library
       </Link>
 
-      <CaseFileView report={report} onReportUpdated={setReport} />
+      <CaseFileView
+        report={report}
+        onReportUpdated={setReport}
+        onAddClaimContext={() => {
+          window.location.href = "/?track=misinformation";
+        }}
+        onUploadOriginalClick={() => {
+          window.location.href = `/compare?case=${report.id}`;
+        }}
+      />
     </div>
   );
 }
