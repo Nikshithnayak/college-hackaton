@@ -6,9 +6,11 @@ import json
 import re
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from html import unescape
 from typing import Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import httpx
 from agent_reach.channels.reddit import RedditChannel
@@ -285,21 +287,76 @@ def scrape_x_via_agent_reach(url: str, settings: Settings) -> ScrapedContent | N
 
 
 def search_web_via_exa(query: str, *, limit: int = 4) -> list[dict[str, Any]]:
-    """Run keyless semantic web search via Agent-Reach WebChannel (Exa hosted MCP)."""
+    """Search through Agent-Reach Exa, then a public Bing RSS fallback."""
     clean_q = " ".join((query or "").split())[:200]
     if len(clean_q) < 4:
         return []
     res = run_action(WebChannel(), "search", {"query": clean_q, "limit": limit}, timeout=14.0)
-    if not res.get("ok"):
+    if res.get("ok") and res.get("items"):
+        return list(res.get("items") or [])[:limit]
+
+    try:
+        with httpx.Client(timeout=12.0, follow_redirects=True, headers={"User-Agent": "Casefile/1.0"}) as client:
+            response = client.get(
+                "https://www.bing.com/search",
+                params={"q": clean_q, "format": "rss", "count": limit},
+            )
+            response.raise_for_status()
+            root = ET.fromstring(response.text)
+        items = []
+        for node in root.findall(".//item")[:limit]:
+            title = (node.findtext("title") or "").strip()
+            url = (node.findtext("link") or "").strip()
+            text = (node.findtext("description") or "").strip()
+            if title and url:
+                items.append({"title": title, "url": url, "text": text, "author": "Bing Web"})
+        return items
+    except Exception:
         return []
-    return list(res.get("items") or [])[:limit]
 
 
 def search_reddit_via_agent_reach(query: str, *, limit: int = 4) -> list[dict[str, Any]]:
-    """Run keyless Reddit public-web search via Agent-Reach RedditChannel (no browser lock needed)."""
+    """Search Reddit through its public JSON endpoint, then Agent-Reach public-web."""
     clean_q = " ".join((query or "").split())[:180]
     if len(clean_q) < 4:
         return []
+
+    try:
+        with httpx.Client(
+            timeout=12.0,
+            follow_redirects=True,
+            headers={"User-Agent": "Casefile/1.0 (+http://localhost:3000)", "Accept": "application/json"},
+        ) as client:
+            response = client.get(
+                "https://www.reddit.com/search.json",
+                params={"q": clean_q, "sort": "relevance", "limit": limit, "t": "year"},
+            )
+            if response.status_code == 200:
+                payload = response.json()
+                items = []
+                children = (((payload or {}).get("data") or {}).get("children") or [])
+                for child in children[:limit]:
+                    post = child.get("data") or {}
+                    url = str(post.get("url_overridden_by_dest") or post.get("url") or "").strip()
+                    permalink = str(post.get("permalink") or "").strip()
+                    if not url and permalink:
+                        url = f"https://www.reddit.com{permalink}"
+                    title = str(post.get("title") or "").strip()
+                    if title and url:
+                        items.append(
+                            {
+                                "title": title,
+                                "url": url,
+                                "author": str(post.get("author") or "Reddit"),
+                                "published_at": None,
+                                "text": str(post.get("selftext") or "").strip()[:280],
+                            }
+                        )
+                if items:
+                    return items
+    except Exception:
+        pass
+
     res = run_action(
         RedditChannel(),
         "search",
@@ -308,58 +365,116 @@ def search_reddit_via_agent_reach(query: str, *, limit: int = 4) -> list[dict[st
         timeout=14.0,
     )
     if not res.get("ok"):
-        return []
-    return list(res.get("items") or [])[:limit]
+        res_items = []
+    else:
+        res_items = list(res.get("items") or [])[:limit]
+    if res_items:
+        return res_items
+
+    try:
+        with httpx.Client(timeout=12.0, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"}) as client:
+            response = client.get(
+                "https://html.duckduckgo.com/html/",
+                params={"q": f"site:reddit.com {clean_q}", "kl": "us-en"},
+            )
+            response.raise_for_status()
+            html = response.text
+        items = []
+        for href, title in re.findall(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', html, re.I | re.S)[:limit]:
+            clean_title = re.sub(r"<[^>]+>", "", unescape(title)).strip()
+            decoded = unescape(href)
+            if "uddg=" in decoded:
+                decoded = unquote(decoded.split("uddg=", 1)[1].split("&", 1)[0])
+            if clean_title and decoded.startswith("http") and "reddit.com" in decoded:
+                items.append({"title": clean_title, "url": decoded, "author": "Reddit", "text": ""})
+        if items:
+            return items
+    except Exception:
+        pass
+    return []
 
 
 def search_x_via_xreach(query: str, settings: Settings, *, limit: int = 4) -> list[dict[str, Any]]:
-    """Search X/Twitter using xreach CLI when user has configured auth tokens/cookie source."""
+    """Search X/Twitter with xreach when configured, otherwise public web index fallback."""
     xreach_bin = shutil.which("xreach")
     has_creds = bool((settings.xreach_auth_token and settings.xreach_ct0) or settings.xreach_cookie_source)
-    if not xreach_bin or not has_creds:
-        return []
+    if xreach_bin and has_creds:
+        cmd = [xreach_bin, "--json", "--no-color"]
+        if settings.xreach_auth_token and settings.xreach_ct0:
+            cmd.extend(["--auth-token", settings.xreach_auth_token, "--ct0", settings.xreach_ct0])
+        elif settings.xreach_cookie_source:
+            cmd.extend(["--cookie-source", settings.xreach_cookie_source])
+        cmd.extend(["search", query, "--limit", str(limit)])
 
-    cmd = [xreach_bin, "--json", "--no-color"]
-    if settings.xreach_auth_token and settings.xreach_ct0:
-        cmd.extend(["--auth-token", settings.xreach_auth_token, "--ct0", settings.xreach_ct0])
-    elif settings.xreach_cookie_source:
-        cmd.extend(["--cookie-source", settings.xreach_cookie_source])
-    cmd.extend(["search", query, "--limit", str(limit)])
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+            if proc.returncode == 0 and proc.stdout.strip():
+                rows = json.loads(proc.stdout)
+                if isinstance(rows, dict):
+                    rows = rows.get("tweets") or rows.get("items") or rows.get("data") or []
+                if isinstance(rows, list):
+                    out = []
+                    for row in rows[:limit]:
+                        if not isinstance(row, dict):
+                            continue
+                        url = row.get("url")
+                        author = str((row.get("author") or {}).get("username") or row.get("screen_name") or "").strip()
+                        tid = row.get("id") or row.get("rest_id")
+                        if not url and author and tid:
+                            url = f"https://x.com/{author}/status/{tid}"
+                        text = str(row.get("text") or row.get("full_text") or "").strip()
+                        if url and text:
+                            out.append({
+                                "title": f"@{author}: {text[:110]}" if author else text[:120],
+                                "url": str(url),
+                                "author": f"@{author}" if author else "X",
+                                "published_at": row.get("createdAt") or row.get("created_at"),
+                                "text": text[:280],
+                            })
+                    if out:
+                        return out
+        except Exception:
+            pass
 
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return []
-        rows = json.loads(proc.stdout)
+        with httpx.Client(timeout=12.0, follow_redirects=True, headers={"User-Agent": "Casefile/1.0"}) as client:
+            response = client.get(
+                "https://www.bing.com/search",
+                params={"q": f'site:x.com "{query}"', "format": "rss", "count": limit},
+            )
+            response.raise_for_status()
+            root = ET.fromstring(response.text)
+        out = []
+        for node in root.findall(".//item")[:limit]:
+            title = (node.findtext("title") or "").strip()
+            url = (node.findtext("link") or "").strip()
+            text = (node.findtext("description") or "").strip()
+            if url and ("x.com/" in url or "twitter.com/" in url):
+                out.append({"title": title or "X / Twitter post", "url": url, "author": "X / Twitter", "text": text})
+        if out:
+            return out
+    except Exception:
+        pass
+
+    try:
+        with httpx.Client(timeout=12.0, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"}) as client:
+            response = client.get(
+                "https://html.duckduckgo.com/html/",
+                params={"q": f"site:x.com {query}", "kl": "us-en"},
+            )
+            response.raise_for_status()
+            html = response.text
+        out = []
+        for href, title in re.findall(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', html, re.I | re.S)[:limit]:
+            clean_title = re.sub(r"<[^>]+>", "", unescape(title)).strip()
+            decoded = unescape(href)
+            if "uddg=" in decoded:
+                decoded = unquote(decoded.split("uddg=", 1)[1].split("&", 1)[0])
+            if clean_title and decoded.startswith("http") and ("x.com/" in decoded or "twitter.com/" in decoded):
+                out.append({"title": clean_title, "url": decoded, "author": "X / Twitter", "text": ""})
+        return out
     except Exception:
         return []
-
-    if isinstance(rows, dict):
-        rows = rows.get("tweets") or rows.get("items") or rows.get("data") or []
-    if not isinstance(rows, list):
-        return []
-
-    out: list[dict[str, Any]] = []
-    for row in rows[:limit]:
-        if not isinstance(row, dict):
-            continue
-        url = row.get("url")
-        author = str((row.get("author") or {}).get("username") or row.get("screen_name") or "").strip()
-        tid = row.get("id") or row.get("rest_id")
-        if not url and author and tid:
-            url = f"https://x.com/{author}/status/{tid}"
-        text = str(row.get("text") or row.get("full_text") or "").strip()
-        if url and text:
-            out.append(
-                {
-                    "title": f"@{author}: {text[:110]}" if author else text[:120],
-                    "url": str(url),
-                    "author": f"@{author}" if author else "X",
-                    "published_at": row.get("createdAt") or row.get("created_at"),
-                    "text": text[:280],
-                }
-            )
-    return out
 
 
 def get_scraper_doctor_report(settings: Settings, *, run_live_probe: bool = False) -> dict[str, Any]:

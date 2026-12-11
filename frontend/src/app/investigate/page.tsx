@@ -11,15 +11,12 @@ import {
   ExternalLink,
   Filter,
   Loader2,
-  MessageSquareWarning,
-  Scale,
   Search,
   ShieldAlert,
   ShieldCheck,
   UserCheck,
   Users
 } from "lucide-react";
-import { AgentConsensusGrid } from "@/components/redesign/AgentConsensusGrid";
 import {
   MetricTile,
   PageHeader,
@@ -44,7 +41,7 @@ import type {
   JobStatusResponse
 } from "@/lib/types";
 
-type InvestigateTab = "consensus" | "debate" | "posts";
+type InvestigateTab = "evidence" | "posts";
 
 function getClassificationTone(cls: string): SemanticTone {
   if (cls === "Debunked / False Claim" || cls === "Suspected Synthetic / Deepfake Media") return "danger";
@@ -77,9 +74,8 @@ function InvestigateWorkspace() {
   const [activeJob, setActiveJob] = useState<JobStatusResponse | null>(null);
   const [recentList, setRecentList] = useState<InvestigationSummary[]>([]);
   const [report, setReport] = useState<InvestigationReport | null>(null);
-  const [dossierTab, setDossierTab] = useState<InvestigateTab>("consensus");
+  const [dossierTab, setDossierTab] = useState<InvestigateTab>("evidence");
   const [showQueries, setShowQueries] = useState(false);
-  const [debateRoundFilter, setDebateRoundFilter] = useState<number | "all">("all");
   const [postClassFilter, setPostClassFilter] = useState<string>("All");
   const [auditingPostId, setAuditingPostId] = useState<string | null>(null);
   const [monitorMsg, setMonitorMsg] = useState<string | null>(null);
@@ -183,9 +179,6 @@ function InvestigateWorkspace() {
     }
   }
 
-  const visibleTurns = (report?.debate_transcript || []).filter((t) =>
-    debateRoundFilter === "all" ? true : t.round_num === debateRoundFilter
-  );
   const visiblePosts = (report?.harvested_posts || []).filter((p) =>
     postClassFilter === "All" ? true : p.classification === postClassFilter
   );
@@ -195,10 +188,10 @@ function InvestigateWorkspace() {
       <PageHeader
         eyebrow="Entity Disambiguation · Agent-Reach"
         title="Target Watch"
-        description="Lock onto a verified Wikidata entity ID to eliminate same-name collisions, attribute misinformation creators, and run a 6-analyst debate."
+        description="Lock onto a verified Wikidata entity ID to eliminate same-name collisions, trace public claims, and produce an evidence-backed assessment."
         actions={
           <StatusPill tone="neutral" className="case-mono">
-            Wikidata QID · 6-Agent Council
+            Wikidata QID · Evidence-led assessment
           </StatusPill>
         }
       />
@@ -457,8 +450,59 @@ function InvestigateWorkspace() {
             </div>
 
             <p className="text-xs sm:text-sm leading-relaxed text-[var(--fg-sec)] m-0 pt-3 border-t border-[var(--bd)]">
-              {report.consensus_summary}
+              {report.consensus_summary.replace(/6-agent debate panel/gi, "evidence review")}
             </p>
+
+            <section aria-labelledby="final-evidence-heading" className="border-t border-[var(--bd)] pt-3 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 id="final-evidence-heading" className="m-0 text-sm font-semibold text-[var(--fg)]">
+                  Evidence behind this assessment
+                </h3>
+                <StatusPill tone={report.llm_mode === "llm_backed" ? "info" : "neutral"}>
+                  {report.llm_mode === "llm_backed" ? "Model-assisted adjudication" : "Evidence-rule adjudication"}
+                </StatusPill>
+              </div>
+              {report.harvested_posts.length === 0 ? (
+                <p className="m-0 text-xs text-[var(--mut)]">
+                  No source records were collected for this investigation. The conclusion is limited and should be treated as insufficient evidence.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {report.harvested_posts.slice(0, 4).map((post) => (
+                    <a
+                      key={post.id}
+                      href={post.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded-lg border border-[var(--bd)] bg-[var(--sub)] p-3 hover:border-[var(--acc)] transition-colors min-w-0"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-semibold text-[var(--fg)] line-clamp-2">{post.title}</span>
+                        <ExternalLink className="h-3.5 w-3.5 text-[var(--acc)] shrink-0" aria-hidden="true" />
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <StatusPill
+                          tone={
+                            post.classification === "Debunked / False Claim" ||
+                            post.classification === "Suspected Synthetic / Deepfake Media"
+                              ? "danger"
+                              : post.classification === "Verified / Primary Reporting"
+                              ? "ok"
+                              : "warn"
+                          }
+                        >
+                          {post.classification}
+                        </StatusPill>
+                        <span className="text-[11px] text-[var(--mut)]">{post.creator}</span>
+                      </div>
+                      {post.snippet && (
+                        <p className="m-0 mt-1.5 text-xs text-[var(--mut)] line-clamp-2">{post.snippet}</p>
+                      )}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </section>
 
             {report.anchored_queries.length > 0 && (
               <div>
@@ -508,13 +552,12 @@ function InvestigateWorkspace() {
             onChange={setDossierTab}
             ariaLabel="Target investigation sections"
             tabs={[
-              { id: "consensus", label: "Consensus & Flagged Accounts", count: report.agent_analyses.length },
-              { id: "debate", label: "6-Analyst Debate", count: report.debate_transcript.length },
+              { id: "evidence", label: "Flagged Accounts & Evidence", count: report.top_flagged_creators.length },
               { id: "posts", label: "Collected Evidence", count: report.harvested_posts.length }
             ]}
           />
 
-          {dossierTab === "consensus" && (
+          {dossierTab === "evidence" && (
             <div className="space-y-4">
               {report.top_flagged_creators.length > 0 && (
                 <div className="case-card overflow-hidden">
@@ -560,77 +603,6 @@ function InvestigateWorkspace() {
                 </div>
               )}
 
-              <div className="case-card p-4">
-                <AgentConsensusGrid customAgents={report.agent_analyses} />
-              </div>
-            </div>
-          )}
-
-          {dossierTab === "debate" && (
-            <div className="case-card p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="m-0 text-sm font-semibold text-[var(--fg)] flex items-center gap-2">
-                  <Scale className="h-4 w-4 text-[var(--acc)]" aria-hidden="true" />
-                  Adversarial Debate Transcript
-                </h3>
-                <div className="flex flex-wrap gap-1.5 text-xs">
-                  {([["all", "All turns"], [1, "Round 1: Opening"], [2, "Round 2: Rebuttal"], [3, "Round 3: Ruling"]] as const).map(
-                    ([val, lbl]) => (
-                      <button
-                        key={String(val)}
-                        type="button"
-                        onClick={() => setDebateRoundFilter(val)}
-                        className={`cursor-pointer rounded-md border px-2.5 py-1 font-medium ${
-                          debateRoundFilter === val
-                            ? "bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]"
-                            : "border-[var(--bd)] bg-[var(--sub)] text-[var(--mut)] hover:text-[var(--fg)]"
-                        }`}
-                      >
-                        {lbl}
-                      </button>
-                    )
-                  )}
-                </div>
-              </div>
-
-              <div className="space-y-2.5">
-                {visibleTurns.map((turn, idx) => (
-                  <div
-                    key={idx}
-                    className={`rounded-lg border p-3.5 space-y-1.5 ${
-                      turn.round_num === 3
-                        ? "border-[var(--acc)]/50 bg-[var(--acc-soft)]"
-                        : "border-[var(--bd)] bg-[var(--sub)]"
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-[var(--fg)]">
-                        <span className="case-mono text-[var(--acc)] mr-1.5">R{turn.round_num}</span>
-                        {turn.speaker}
-                        {turn.target_agent && (
-                          <span className="text-[var(--mut)] font-normal"> → {turn.target_agent}</span>
-                        )}
-                      </span>
-                      <StatusPill tone={getStanceTone(turn.stance)}>{turn.stance}</StatusPill>
-                    </div>
-                    <p className="text-xs sm:text-sm text-[var(--fg)] m-0 leading-relaxed">{turn.argument}</p>
-                  </div>
-                ))}
-              </div>
-
-              {report.dissent_notes.length > 0 && (
-                <div className="rounded-lg border border-[var(--amb)]/40 bg-[var(--amb-soft)] p-3 space-y-1 text-xs">
-                  <div className="font-medium text-[var(--amb)] flex items-center gap-1.5">
-                    <MessageSquareWarning className="h-3.5 w-3.5" aria-hidden="true" />
-                    Minority Dissents
-                  </div>
-                  <ul className="m-0 pl-5 text-[var(--fg-sec)] space-y-1">
-                    {report.dissent_notes.map((d, i) => (
-                      <li key={i}>{d}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
             </div>
           )}
 

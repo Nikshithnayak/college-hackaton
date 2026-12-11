@@ -607,6 +607,18 @@ async def execute_cyber_hunt(
     file: UploadFile | None = File(default=None),
 ) -> CyberHuntReport:
     settings, db, _, _, _ = _deps(request)
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "application/json" in ctype and (file is None or not file.filename) and not target_input.strip():
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                target_input = str(body.get("target_input") or "")
+                if "include_typosquats" in body:
+                    include_typosquats = bool(body["include_typosquats"])
+                if "run_agent_debate" in body:
+                    run_agent_debate = bool(body["run_agent_debate"])
+        except Exception:
+            pass
     if (file is None or not file.filename) and not (target_input and target_input.strip()):
         raise HTTPException(status_code=400, detail="Provide text, URL, domain, IP, hash, CVE, or screenshot image to hunt.")
 

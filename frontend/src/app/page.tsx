@@ -12,7 +12,6 @@ import {
   ShieldCheck
 } from "lucide-react";
 import { AnalysisProgressCard } from "@/components/AnalysisProgressCard";
-import { AgentConsensusGrid } from "@/components/redesign/AgentConsensusGrid";
 import { RecentInvestigationsStrip } from "@/components/redesign/RecentInvestigationsStrip";
 import { TabbedCasefileReport } from "@/components/redesign/TabbedCasefileReport";
 import { UnifiedInvestigationInput } from "@/components/redesign/UnifiedInvestigationInput";
@@ -46,6 +45,7 @@ function NewInvestigationWorkspace() {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [recentReports, setRecentReports] = useState<ReportSummary[]>([]);
+  const [recentLoading, setRecentLoading] = useState(true);
 
   const [activeMediaJobId, setActiveMediaJobId] = useState<string | null>(requestedJobId);
   const [activeTargetJob, setActiveTargetJob] = useState<JobStatusResponse | null>(null);
@@ -58,6 +58,7 @@ function NewInvestigationWorkspace() {
   const [watchlistSavedMsg, setWatchlistSavedMsg] = useState<string | null>(null);
 
   const loadRecent = useCallback(async (selectId?: string) => {
+    setRecentLoading(true);
     try {
       const list = await fetchRecentReports(8);
       setRecentReports(list);
@@ -73,7 +74,9 @@ function NewInvestigationWorkspace() {
         }
       }
     } catch {
-      // Handled by SystemStatusPopover
+      setErrorMsg("The archive could not be loaded. Check the backend connection and retry.");
+    } finally {
+      setRecentLoading(false);
     }
   }, []);
 
@@ -233,6 +236,7 @@ function NewInvestigationWorkspace() {
         reports={recentReports}
         activeReportId={activeReport?.id}
         onSelectReport={handleSelectRecent}
+        loading={recentLoading}
       />
 
       {errorMsg && (
@@ -241,7 +245,17 @@ function NewInvestigationWorkspace() {
           className="case-card border-[var(--red)] p-3.5 text-xs text-[var(--red)] flex items-center gap-2"
         >
           <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="break-words">{errorMsg}</span>
+          <span className="break-words flex-1">{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setErrorMsg(null);
+              void loadRecent(requestedReportId || undefined);
+            }}
+            className="cursor-pointer shrink-0 rounded-md border border-[var(--red)] px-2.5 py-1 font-medium hover:bg-[var(--red-soft)]"
+          >
+            Retry
+          </button>
         </div>
       )}
 
@@ -352,10 +366,6 @@ function NewInvestigationWorkspace() {
                 </div>
               </div>
               {watchlistSavedMsg && <div className="text-xs text-[var(--grn)]">{watchlistSavedMsg}</div>}
-            </div>
-
-            <div className="case-card p-4">
-              <AgentConsensusGrid customAgents={entityReport.agent_analyses} />
             </div>
 
             <div className="case-card p-4 space-y-2.5">

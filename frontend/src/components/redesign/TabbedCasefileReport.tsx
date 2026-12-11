@@ -13,7 +13,6 @@ import {
 import { SegmentedTabs, StatusPill, parseSubmittedContext } from "@/components/ui/WorkbenchPrimitives";
 import { getApiBase } from "@/lib/api";
 import type { AnalysisReport } from "@/lib/types";
-import { AgentConsensusGrid } from "./AgentConsensusGrid";
 import { AuditExportDrawer } from "./AuditExportDrawer";
 import { DualVerdictHeader } from "./DualVerdictHeader";
 import { EvidenceTimeline } from "./EvidenceTimeline";
@@ -47,7 +46,7 @@ export function TabbedCasefileReport({
   const parsedContext = parseSubmittedContext(report.input_caption);
 
   const tabs: Array<{ id: ReportTab; label: string; count: number }> = [
-    { id: "overview", label: "Overview & 6-Agent Synthesis", count: 6 },
+    { id: "overview", label: "Overview & Evidence", count: report.receipts.length },
     { id: "forensics", label: "Media Forensics & Visuals", count: mediaSignalCount },
     { id: "sources", label: "Sources, Timeline & Spread", count: report.claims.sources.length },
     { id: "audit", label: "Audit Trail & Export", count: report.receipts.length }
@@ -134,7 +133,7 @@ export function TabbedCasefileReport({
         ariaLabel="Investigation report sections"
       />
 
-      {/* Tab 1: Overview & 6-Agent Synthesis */}
+      {/* Tab 1: Overview & Evidence */}
       {activeTab === "overview" && (
         <div className="grid grid-cols-1 lg:grid-cols-[0.95fr_1.35fr] gap-4 items-start min-w-0">
           <div className="space-y-3.5 min-w-0">
@@ -235,8 +234,47 @@ export function TabbedCasefileReport({
             )}
           </div>
 
-          <div className="case-card p-4 min-w-0">
-            <AgentConsensusGrid report={report} />
+          <div className="case-card p-4 space-y-3 min-w-0">
+            <h3 className="m-0 text-sm font-semibold text-[var(--fg)]">Evidence Analysis</h3>
+            {report.receipts.length === 0 ? (
+              <p className="m-0 text-xs text-[var(--mut)]">
+                No forensic receipt was generated. The submission is not evidence-complete.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {report.receipts.slice(0, 10).map((receipt) => (
+                  <div key={receipt.id} className="rounded-lg border border-[var(--bd)] bg-[var(--sub)] p-3 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="case-mono text-[11px] font-semibold text-[var(--fg)]">{receipt.id}</span>
+                      <StatusPill
+                        tone={
+                          receipt.severity === "critical"
+                            ? "danger"
+                            : receipt.severity === "warning"
+                            ? "warn"
+                            : "neutral"
+                        }
+                      >
+                        {receipt.severity}
+                      </StatusPill>
+                    </div>
+                    <div className="mt-1.5 text-xs font-medium text-[var(--fg)]">{receipt.title}</div>
+                    <p className="m-0 mt-1 text-xs text-[var(--mut)] leading-relaxed">{receipt.explanation}</p>
+                    {receipt.source_url && (
+                      <a
+                        href={receipt.source_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-[var(--acc)] hover:underline break-all"
+                      >
+                        View evidence source
+                        <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

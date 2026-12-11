@@ -107,7 +107,7 @@ export function UnifiedInvestigationInput({
     <section className="space-y-4 min-w-0">
       <div className="space-y-1">
         <h1 className="m-0 text-xl sm:text-2xl font-semibold tracking-tight text-[var(--fg)]">
-          New investigation
+          What would you like to verify?
         </h1>
         <p className="m-0 text-xs sm:text-sm text-[var(--mut)]">
           Inspect media authenticity, verify factual claims, disambiguate entities, or audit network IOCs.
@@ -136,6 +136,8 @@ export function UnifiedInvestigationInput({
       >
         <input
           ref={fileRef}
+          id="investigation-file"
+          name="investigationFile"
           type="file"
           accept="image/*,audio/*,video/*"
           className="hidden"
@@ -173,6 +175,8 @@ export function UnifiedInvestigationInput({
 
           <input
             ref={queryInputRef}
+            id="investigation-query"
+            name="investigationQuery"
             type="text"
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
@@ -189,6 +193,8 @@ export function UnifiedInvestigationInput({
             <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1">
               <input
                 ref={claimInputRef}
+                id="investigation-claim"
+                name="investigationClaim"
                 type="text"
                 value={claimText}
                 disabled={skipClaim}

@@ -67,6 +67,34 @@ body {
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button,
+[role="button"],
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+
+:where(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--acc-soft);
+  color: var(--fg);
+}
+
 .case-sans {
   font-family: var(--font-geist), ui-sans-serif, system-ui, -apple-system, sans-serif;
 }
@@ -80,6 +108,7 @@ body {
   background-color: var(--card);
   border: 1px solid var(--bd);
   border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
 }
 
 .case-panel {

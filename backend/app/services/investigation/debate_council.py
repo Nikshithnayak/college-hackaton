@@ -468,7 +468,7 @@ def _agent_6_arbiter(state: DebateGraphState) -> dict[str, Any]:
         f"across Agent-Reach & news feeds while filtering out {rej} off-target homonym(s). "
         f"Breakdown: {deb_c} officially debunked false claim(s), {df_c} suspected synthetic/deepfake item(s), "
         f"{unv_c} unverified viral social post(s), and {clean_c} verified primary news report(s) involving {flagged_cr} flagged source/creator(s). "
-        f"The 6-agent debate panel concluded '{verdict}' ({conf:.0f}% confidence), distinguishing fact-checker debunk reporting from original social hoaxes."
+        f"The evidence review concluded '{verdict}' ({conf:.0f}% confidence), distinguishing fact-checker debunk reporting from original social hoaxes."
     )
 
     dissent: list[str] = []
@@ -486,8 +486,13 @@ def _agent_6_arbiter(state: DebateGraphState) -> dict[str, Any]:
                 f"Target Entity: {entity['label']} ({entity.get('description') or ''}, {entity['qid']})\n"
                 f"Computed Counts (DO NOT alter numbers): {json.dumps(counts)}\n"
                 f"Round 1 Specialist Findings: {json.dumps(analyses[:5])}\n"
-                f"Sample Top Harvested URLs: {json.dumps([{'title': p['title'], 'creator': p['creator'], 'class': p['classification'], 'url': p['url']} for p in posts[:8]])}\n\n"
-                "Refine the Round 2 debate rebuttals and write a crisp 3-sentence consensus summary citing only facts/numbers above."
+                f"Retrieved evidence (cite only these exact URLs; do not invent facts or citations): "
+                f"{json.dumps([{'title': p['title'], 'creator': p['creator'], 'class': p['classification'], 'snippet': p['snippet'], 'url': p['url']} for p in posts[:12]])}\n\n"
+                "Have the specialist roles cross-examine each other's findings in Round 2. "
+                "Return rebuttals that directly address a named opposing role, distinguish confirmed evidence from unverified claims, "
+                "and cite exact URLs from the retrieved evidence when relevant. Do not treat a fact-check publisher as the originator "
+                "of the hoax it reports. Keep all computed counts and the evidence-based final verdict unchanged. "
+                "Write a concise final summary grounded only in the supplied findings, counts, and evidence."
             )
             resp = client.models.generate_content(
                 model=state.get("model_id") or "gemini-2.5-flash",

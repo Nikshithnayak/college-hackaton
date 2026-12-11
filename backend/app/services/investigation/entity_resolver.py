@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
 from typing import Any
 from urllib.parse import quote_plus
 
@@ -50,6 +51,150 @@ def _fetch_wiki_thumbnail(enwiki_title: str | None) -> tuple[str | None, str | N
     return page_url, None
 
 
+def _resolve_role_via_org_claim(clean_name: str) -> list[dict[str, Any]]:
+    """If query combines an org/country with a leadership role (e.g. 'nvidia ceo ...'), inspect P169/P6/P35/P112 on Wikidata."""
+    tokens = [t.lower() for t in re.findall(r"[A-Za-z0-9]{2,}", clean_name)]
+    role_map = {
+        "ceo": ("P169", "chief executive officer"),
+        "chief": ("P169", "chief executive officer"),
+        "founder": ("P112", "founded by"),
+        "pm": ("P6", "head of government"),
+        "president": ("P35", "head of state"),
+        "chairperson": ("P488", "chairperson"),
+    }
+    target_props = [role_map[t][0] for t in tokens if t in role_map]
+    if not target_props:
+        return []
+    subject_tokens = [t for t in tokens if t not in role_map and len(t) >= 3]
+    if not subject_tokens:
+        return []
+
+    headers = {"User-Agent": WIKIMEDIA_UA}
+    try:
+        with httpx.Client(timeout=6.0, headers=headers) as client:
+            sr = client.get(
+                WIKIDATA_API,
+                params={
+                    "action": "wbsearchentities",
+                    "search": subject_tokens[0],
+                    "language": "en",
+                    "type": "item",
+                    "format": "json",
+                    "limit": 3,
+                },
+            )
+            org_ids = [str(it["id"]) for it in (sr.json().get("search") or []) if it.get("id")][:2]
+            if not org_ids:
+                return []
+            ent = client.get(
+                WIKIDATA_API,
+                params={
+                    "action": "wbgetentities",
+                    "ids": "|".join(org_ids),
+                    "props": "claims",
+                    "format": "json",
+                },
+            ).json().get("entities") or {}
+            leader_qids: list[str] = []
+            for oid in org_ids:
+                claims = (ent.get(oid) or {}).get("claims") or {}
+                for prop in target_props:
+                    leader_qids.extend(_extract_claim_qids(claims, prop, limit=3))
+            if not leader_qids:
+                return []
+            lbl_ent = client.get(
+                WIKIDATA_API,
+                params={
+                    "action": "wbgetentities",
+                    "ids": "|".join(dict.fromkeys(leader_qids)[:4]),
+                    "props": "labels|descriptions",
+                    "languages": "en",
+                    "format": "json",
+                },
+            ).json().get("entities") or {}
+            out: list[dict[str, Any]] = []
+            for lqid, lobj in lbl_ent.items():
+                lbl = ((lobj.get("labels") or {}).get("en") or {}).get("value")
+                desc = ((lobj.get("descriptions") or {}).get("en") or {}).get("value") or ""
+                if lbl:
+                    out.append({"id": lqid, "label": str(lbl), "description": str(desc), "_role_boost": True})
+            return out
+    except Exception:
+        return []
+
+
+def _wikipedia_fuzzy_wikidata_lookup(clean_name: str, limit: int = 6) -> list[dict[str, Any]]:
+    """Fallback via Wikipedia fuzzy search, discarding unrelated list/media pages lacking title overlap."""
+    query_tokens = [
+        t.lower()
+        for t in re.findall(r"[A-Za-z0-9]{3,}", clean_name)
+        if t.lower() not in {"ceo", "founder", "president", "chief", "pm", "minister", "the", "and"}
+    ]
+    try:
+        with httpx.Client(timeout=8.0, headers={"User-Agent": WIKIMEDIA_UA}) as client:
+            sr = client.get(
+                "https://en.wikipedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "list": "search",
+                    "srsearch": clean_name,
+                    "srlimit": limit,
+                    "format": "json",
+                },
+            )
+            if sr.status_code != 200:
+                return []
+            hits = (sr.json().get("query") or {}).get("search") or []
+            titles = [
+                str(h["title"])
+                for h in hits
+                if h.get("title") and not str(h["title"]).lower().startswith("list of ")
+            ]
+            if not titles:
+                return []
+
+            pp = client.get(
+                "https://en.wikipedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "titles": "|".join(titles[:limit]),
+                    "prop": "pageprops",
+                    "ppprop": "wikibase_item",
+                    "format": "json",
+                },
+            )
+            if pp.status_code != 200:
+                return []
+            pages = (pp.json().get("query") or {}).get("pages") or {}
+            title_to_qid: dict[str, str] = {}
+            for page in pages.values():
+                t = page.get("title")
+                qid = ((page.get("pageprops") or {}).get("wikibase_item") or "").strip()
+                if t and qid:
+                    title_to_qid[t] = qid
+
+            out: list[dict[str, Any]] = []
+            for h in hits:
+                t = str(h.get("title") or "")
+                qid = title_to_qid.get(t)
+                if not qid:
+                    continue
+                t_words = re.findall(r"[a-z0-9]{3,}", t.lower())
+                # Keep hit only if at least one meaningful query token matches the page title fuzzily
+                title_hit = any(
+                    SequenceMatcher(None, qt, tw).ratio() >= 0.72 or qt in tw
+                    for qt in query_tokens
+                    for tw in t_words
+                )
+                if not title_hit:
+                    continue
+                snippet_clean = re.sub(r"<[^>]+>", "", str(h.get("snippet") or "")).strip()
+                out.append({"id": qid, "label": t, "description": snippet_clean[:140]})
+            return out
+    except Exception:
+        return []
+
+
 def search_entity_candidates(
     query: str,
     context_hint: str | None = None,
@@ -81,15 +226,25 @@ def search_entity_candidates(
         search_items = []
 
     if not search_items:
+        role_hits = _resolve_role_via_org_claim(clean_name)
+        wiki_hits = _wikipedia_fuzzy_wikidata_lookup(clean_name, limit=max(limit, 6))
+        seen_ids: set[str] = set()
+        for it in role_hits + wiki_hits:
+            qid = str(it.get("id") or "")
+            if qid and qid not in seen_ids:
+                seen_ids.add(qid)
+                search_items.append(it)
+
+    if not search_items:
         # Fallback synthetic candidate anchored on provided query + hint
-        hint_tokens = re.findall(r"[A-Za-z0-9]{2,}", context_hint or "")
+        hint_tokens = re.findall(r"[A-Za-z0-9]{2,}", f"{clean_name} {context_hint or ''}")
         return [
             EntityCandidate(
                 qid="CUSTOM",
                 label=clean_name,
-                description=context_hint.strip() if context_hint else "Target subject (Wikidata lookup unavailable)",
-                anchor_terms=hint_tokens[:6],
-                match_score=0.5,
+                description=context_hint.strip() if context_hint else "Custom keyword target",
+                anchor_terms=list(dict.fromkeys(hint_tokens))[:6],
+                match_score=0.55,
             )
         ]
 
@@ -185,9 +340,11 @@ def search_entity_candidates(
                 seen_a.add(al)
                 anchors.append(a)
 
-        # Rank human public figures and context-hint matches highest
+        # Rank human public figures, role matches, and context-hint hits highest
         haystack = " ".join([label, desc or "", " ".join(occupations), " ".join(offices), country or "", " ".join(parties), x_handle or ""]).lower()
         score = 0.55 if is_human else 0.25
+        if item.get("_role_boost"):
+            score += 0.28
         if label.lower() == clean_name.lower():
             score += 0.20
         if wiki_url:
@@ -267,6 +424,17 @@ def resolve_locked_entity(
 def build_anchored_queries(entity: EntityCandidate, context_hint: str | None = None) -> list[str]:
     """Generate hyper-specific queries so Agent-Reach avoids ambiguous same-name results."""
     name = entity.label.strip()
+    if entity.qid == "CUSTOM" and len(name.split()) >= 3:
+        # Descriptive/unquoted custom topic query avoids empty strict exact-phrase matches
+        q_base = name
+        if context_hint and context_hint.strip():
+            q_base = f"{name} {context_hint.strip()}"
+        return [
+            f"{q_base} (deepfake OR hoax OR misinformation OR fact check)",
+            q_base,
+            f"{q_base} controversy OR viral OR false claim",
+        ]
+
     anchors: list[str] = []
     if context_hint and context_hint.strip():
         anchors.append(context_hint.strip())
@@ -292,6 +460,17 @@ def build_anchored_queries(entity: EntityCandidate, context_hint: str | None = N
 
 _POLITICAL_TOKENS = {"politician", "minister", "senator", "president", "prime minister", "congress", "parliament", "governor", "mayor", "leader", "election", "party", "mp", "mla"}
 _SPORTS_TECH_CLASH_TOKENS = {"basketball", "nba", "bulls", "nba finals", "machine learning professor", "uc berkeley", "neural network paper", "football club", "goalkeeper", "comic artist"}
+_CUSTOM_FILLERS = {"the", "and", "for", "with", "ceo", "founder", "chief", "leader", "president", "pm"}
+
+
+def _fuzzy_token_in_haystack(tok: str, hay: str, hay_words: list[str]) -> bool:
+    if tok in hay:
+        return True
+    if len(tok) >= 5:
+        for w in hay_words:
+            if abs(len(w) - len(tok)) <= 2 and SequenceMatcher(None, tok, w).ratio() >= 0.78:
+                return True
+    return False
 
 
 def score_post_entity_relevance(
@@ -305,6 +484,16 @@ def score_post_entity_relevance(
     name_tokens = [t.lower() for t in re.findall(r"[A-Za-z0-9]{2,}", entity.label)]
     if not name_tokens:
         return True, 0.5, []
+
+    if entity.qid == "CUSTOM":
+        hay_words = re.findall(r"[a-z0-9]{3,}", hay)
+        sig_tokens = [t for t in name_tokens if t not in _CUSTOM_FILLERS] or name_tokens
+        hits = [t for t in sig_tokens if _fuzzy_token_in_haystack(t, hay, hay_words)]
+        needed = 1 if len(sig_tokens) == 1 else max(2, (len(sig_tokens) + 1) // 2) if len(sig_tokens) >= 3 else len(sig_tokens)
+        if len(hits) < needed and not (len(sig_tokens) >= 2 and any(_fuzzy_token_in_haystack(t, hay, hay_words) for t in sig_tokens[:1]) and any(t in hay for t in ("ceo", "chief", "nvidia", "founder", "executive", *name_tokens))):
+            return False, 0.0, []
+        conf = 0.55 + min(0.35, 0.15 * len(hits))
+        return True, round(min(1.0, conf), 2), hits
 
     full_name_hit = entity.label.lower() in hay
     token_hits = sum(1 for t in name_tokens if t in hay)

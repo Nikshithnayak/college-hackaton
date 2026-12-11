@@ -16,7 +16,10 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Casefile — Forensic Verification Workbench",
   description:
-    "Verify media provenance, factual claims, public-figure coverage, and threat indicators."
+    "Verify media provenance, factual claims, public-figure coverage, and threat indicators.",
+  icons: {
+    icon: "/favicon.svg"
+  }
 };
 
 export default function RootLayout({

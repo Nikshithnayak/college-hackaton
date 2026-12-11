@@ -6,7 +6,6 @@ import {
   Activity,
   AlertTriangle,
   BellPlus,
-  Bot,
   Download,
   ExternalLink,
   FileWarning,
@@ -20,7 +19,6 @@ import {
   Trash2,
   Upload
 } from "lucide-react";
-import { AgentConsensusGrid } from "@/components/redesign/AgentConsensusGrid";
 import {
   MetricTile,
   PageHeader,
@@ -46,7 +44,7 @@ import type {
   WatchlistItem
 } from "@/lib/types";
 
-type HuntTab = "infra" | "feeds" | "council" | "watchlists";
+type HuntTab = "infra" | "feeds" | "watchlists";
 
 function sanitizeProviderStatus(raw: string): { label: string; active: boolean } {
   const clean = raw
@@ -75,7 +73,6 @@ function HuntWorkbenchInner() {
   const [doctor, setDoctor] = useState<CyberDoctorResponse | null>(null);
   const [watchlists, setWatchlists] = useState<WatchlistItem[]>([]);
   const [syncing, setSyncing] = useState(false);
-  const [roundFilter, setRoundFilter] = useState<number>(0);
 
   const [wlDomain, setWlDomain] = useState("");
   const [wlInterval, setWlInterval] = useState(60);
@@ -254,7 +251,7 @@ function HuntWorkbenchInner() {
                   checked={runDebate}
                   onChange={(e) => setRunDebate(e.target.checked)}
                 />
-                <span>Run 6-agent threat panel</span>
+                <span>Run threat analysis</span>
               </label>
             </div>
           </div>
@@ -388,7 +385,6 @@ function HuntWorkbenchInner() {
                 label: "Rules, Feeds & Lookalikes",
                 count: report.yara_matches.length + report.threat_intel_hits.length + report.typosquats.length
               },
-              { id: "council", label: "6-Agent Threat Council", count: report.agent_analyses.length },
               { id: "watchlists", label: "24/7 Watchlists", count: watchlists.length }
             ]}
           />
@@ -541,56 +537,6 @@ function HuntWorkbenchInner() {
                     </table>
                   </div>
                 )}
-              </div>
-            </div>
-          )}
-
-          {activeTab === "council" && report.agent_analyses.length > 0 && (
-            <div className="space-y-4">
-              <div className="case-card p-4">
-                <AgentConsensusGrid customAgents={report.agent_analyses} />
-              </div>
-
-              <div className="case-card p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="m-0 text-sm font-semibold text-[var(--fg)] flex items-center gap-2">
-                    <Bot className="h-4 w-4 text-[var(--acc)]" />
-                    Debate Rounds Transcript
-                  </h3>
-                  <div className="flex flex-wrap gap-1.5 text-xs">
-                    {[0, 1, 2, 3].map((r) => (
-                      <button
-                        key={r}
-                        type="button"
-                        onClick={() => setRoundFilter(r)}
-                        className={`cursor-pointer rounded-md border px-2.5 py-1 font-medium ${
-                          roundFilter === r
-                            ? "bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]"
-                            : "border-[var(--bd)] bg-[var(--sub)] text-[var(--mut)] hover:text-[var(--fg)]"
-                        }`}
-                      >
-                        {r === 0 ? "All Rounds" : `Round ${r}`}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  {report.debate_transcript
-                    .filter((t) => roundFilter === 0 || t.round_num === roundFilter)
-                    .map((t, idx) => (
-                      <div key={idx} className="rounded-lg border border-[var(--bd)] bg-[var(--sub)] p-3 text-xs space-y-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-[var(--fg)]">
-                          <span>
-                            <span className="case-mono text-[var(--acc)] mr-1.5">R{t.round_num}</span>
-                            {t.speaker}
-                            {t.target_agent ? ` → ${t.target_agent}` : ""}
-                          </span>
-                          <StatusPill tone="neutral" className="text-[10px]">{t.stance}</StatusPill>
-                        </div>
-                        <p className="m-0 text-[var(--mut)] leading-relaxed">{t.argument}</p>
-                      </div>
-                    ))}
-                </div>
               </div>
             </div>
           )}

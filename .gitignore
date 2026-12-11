@@ -20,6 +20,7 @@ skills-collection/
 .agents/
 .kilo/
 .kilocode/
+.github/skills/
 *.db
 *.db-shm
 *.db-wal

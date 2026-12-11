@@ -43,10 +43,13 @@ def generate_ela_artifact(aligned_preview_path: Path, out_ela_path: Path) -> flo
     if bh >= 2 and bw >= 2:
         trimmed = gray_diff[: bh * block, : bw * block]
         blocks = trimmed.reshape(bh, block, bw, block).mean(axis=(1, 3))
-        median_err = float(np.median(blocks)) + 0.35
+        median_err = float(np.median(blocks)) + 1.85
+        p90 = float(np.percentile(blocks, 90))
         top_p95 = float(np.percentile(blocks, 95))
-        contrast_ratio = (top_p95 - median_err) / median_err
-        anomaly_score = float(np.clip(contrast_ratio * 24.0, 0.0, 100.0))
+        top_p99 = float(np.percentile(blocks, 99))
+        contrast_excess = max(0.0, (top_p95 - median_err) / median_err - 0.65)
+        tail_jump = max(0.0, (top_p99 - p90) / (p90 + 2.2) - 0.55)
+        anomaly_score = float(np.clip(contrast_excess * 22.0 + tail_jump * 28.0, 0.0, 100.0))
     else:
         anomaly_score = float(np.clip(gray_diff.std() * 5.0, 0.0, 100.0))
 

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, ChevronRight, FileAudio, FileImage, FileText, FileVideo } from "lucide-react";
+import { ArrowRight, ChevronRight, FileAudio, FileImage, FileText, FileVideo, FolderOpen } from "lucide-react";
 import { getApiBase } from "@/lib/api";
 import { StatusPill, formatShortDate, parseSubmittedContext } from "@/components/ui/WorkbenchPrimitives";
 import type { ReportSummary } from "@/lib/types";
@@ -53,13 +53,51 @@ function ModalityGlyph({ type }: { type: string }) {
 export function RecentInvestigationsStrip({
   reports,
   activeReportId,
-  onSelectReport
+  onSelectReport,
+  loading = false
 }: {
   reports: ReportSummary[];
   activeReportId?: string | null;
   onSelectReport: (id: string) => void;
+  loading?: boolean;
 }) {
-  if (!reports || reports.length === 0) return null;
+  if (loading) {
+    return (
+      <section className="space-y-2 min-w-0" aria-label="Recent dossiers loading">
+        <div className="text-xs font-medium text-[var(--mut)]">Recent dossiers</div>
+        <div className="case-card divide-y divide-[var(--bd)] overflow-hidden">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="px-3.5 py-3 flex items-center gap-3">
+              <div className="h-8 w-8 rounded bg-[var(--sub)] animate-pulse" />
+              <div className="flex-1 space-y-1.5">
+                <div className="h-3 w-2/5 rounded bg-[var(--sub)] animate-pulse" />
+                <div className="h-2.5 w-1/3 rounded bg-[var(--sub)] animate-pulse" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  if (!reports || reports.length === 0) {
+    return (
+      <section className="space-y-2 min-w-0" aria-label="Recent dossiers">
+        <div className="text-xs font-medium text-[var(--mut)]">Recent dossiers</div>
+        <div className="case-card px-4 py-5 flex items-center gap-3">
+          <div className="h-9 w-9 rounded-md border border-[var(--bd)] bg-[var(--sub)] flex items-center justify-center shrink-0">
+            <FolderOpen className="h-4 w-4 text-[var(--mut)]" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-[var(--fg)]">No investigations yet</div>
+            <p className="m-0 mt-0.5 text-xs text-[var(--mut)]">
+              Start above to create your first saved dossier.
+            </p>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="space-y-2 min-w-0">

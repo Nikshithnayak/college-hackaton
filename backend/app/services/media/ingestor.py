@@ -409,6 +409,8 @@ def ingest_url(
                                     extracted_caption=merged_cap or None,
                                     source_title=wtitle,
                                     notes=notes + ["Fetched Wikipedia summary and lead image via Wikimedia REST API."],
+                                    resolved_domain=parsed_page.hostname,
+                                    scraping_method="wikimedia_rest_api",
                                 )
                             except Exception:
                                 pass
@@ -420,6 +422,8 @@ def ingest_url(
                                 extracted_caption=merged_cap,
                                 source_title=wtitle,
                                 notes=notes + ["Fetched Wikipedia article summary via Wikimedia REST API."],
+                                resolved_domain=parsed_page.hostname,
+                                scraping_method="wikimedia_rest_api",
                             )
             except Exception:
                 pass

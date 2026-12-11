@@ -161,6 +161,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Search className="h-3.5 w-3.5 text-[var(--mut)] absolute left-2.5 pointer-events-none" aria-hidden="true" />
                 <input
                   ref={searchInputRef}
+                  id="workspace-search"
+                  name="workspaceSearch"
                   type="search"
                   value={quickJump}
                   onChange={(e) => setQuickJump(e.target.value)}

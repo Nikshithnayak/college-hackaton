@@ -305,4 +305,48 @@ def test_gemini_source_evaluation_fallback() -> None:
     assert out["claim_misleading_score"] == 12.0
 
 
+def test_ela_clean_image_and_custom_fuzzy_entity(tmp_path: Path) -> None:
+    from PIL import Image, ImageDraw
+    from app.schemas.investigation import EntityCandidate
+    from app.services.forensics.visual_signals import generate_ela_artifact, save_aligned_preview
+    from app.services.investigation.entity_resolver import build_anchored_queries, score_post_entity_relevance
+
+    # Crisp natural high-contrast shape must not trigger extreme ELA false alarm
+    raw = tmp_path / "clean.jpg"
+    im = Image.new("RGB", (320, 240), (45, 90, 140))
+    ImageDraw.Draw(im).rectangle([60, 60, 240, 180], fill=(220, 180, 110))
+    im.save(raw, format="JPEG", quality=90)
+    prev = save_aligned_preview(raw, tmp_path / "preview.jpg")
+    ela_val = generate_ela_artifact(prev, tmp_path / "ela.png")
+    assert ela_val < 40.0
+
+    # Custom query with typo/descriptive role still retains legitimate hits
+    custom = EntityCandidate(qid="CUSTOM", label="nvidia ceo jansen", anchor_terms=["nvidia", "jansen"])
+    queries = build_anchored_queries(custom)
+    assert all(not q.startswith('"nvidia ceo jansen"') for q in queries)
+    ok, conf, _ = score_post_entity_relevance(
+        "NVIDIA CEO Jensen Huang addresses AI demand",
+        "Jensen Huang discussed NVIDIA GPU roadmap.",
+        custom,
+    )
+    assert ok is True and conf >= 0.55
+
+
+def test_hunt_run_accepts_json_body(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    import app.core.config as cfg_mod
+    from app.main import create_app
+
+    cfg_mod.DEFAULT_STORAGE_DIR = tmp_path
+    app = create_app()
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/hunt/run",
+            json={"target_input": "URGENT: Ref CVE-2021-44228 from 1.1.1.1", "include_typosquats": False, "run_agent_debate": False},
+        )
+        assert resp.status_code == 200
+        assert "verdict_label" in resp.json()
+
+
+
 

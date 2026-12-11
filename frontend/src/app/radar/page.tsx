@@ -345,7 +345,7 @@ function RadarHubInner() {
             <div>
               <h2 className="text-sm font-semibold text-[var(--fg)] m-0">Quick Entity Disambiguation</h2>
               <p className="text-xs text-[var(--mut)] m-0 mt-0.5">
-                Match a specific Wikidata subject before running a 6-agent misinformation sweep.
+                Match a specific Wikidata subject before running an evidence-led misinformation review.
               </p>
             </div>
             <Link href="/investigate" className="text-xs font-medium text-[var(--acc)] hover:underline">
