@@ -1,0 +1,61 @@
+{
+  "$schema": "https://design-tokens.github.io/format/1.0/schema.json",
+  "meta": {
+    "name": "Casefile Minimalist Precision System",
+    "version": "3.0.0",
+    "figmaCompatible": true,
+    "stitchReferences": ["vercel", "linear-app", "minimal"],
+    "modes": ["light-studio", "dark-noir"]
+  },
+  "color": {
+    "light": {
+      "canvas": { "$value": "#FAFAFA", "$type": "color" },
+      "rail": { "$value": "#F4F4F5", "$type": "color" },
+      "card": { "$value": "#FFFFFF", "$type": "color" },
+      "sub": { "$value": "#F4F4F5", "$type": "color" },
+      "border": { "$value": "#E4E4E7", "$type": "color" },
+      "borderStrong": { "$value": "#D4D4D8", "$type": "color" },
+      "inkPrimary": { "$value": "#171717", "$type": "color" },
+      "inkSecondary": { "$value": "#3F3F46", "$type": "color" },
+      "inkMuted": { "$value": "#71717A", "$type": "color" },
+      "focusCobalt": { "$value": "#0A72EF", "$type": "color" },
+      "statusOk": { "$value": "#15803D", "$type": "color" },
+      "statusWarn": { "$value": "#A16207", "$type": "color" },
+      "statusBad": { "$value": "#B91C1C", "$type": "color" }
+    },
+    "dark": {
+      "canvas": { "$value": "#0A0A0B", "$type": "color" },
+      "rail": { "$value": "#0D0D0F", "$type": "color" },
+      "card": { "$value": "#121214", "$type": "color" },
+      "sub": { "$value": "#18181B", "$type": "color" },
+      "border": { "$value": "#27272A", "$type": "color" },
+      "borderStrong": { "$value": "#3F3F46", "$type": "color" },
+      "inkPrimary": { "$value": "#F4F4F5", "$type": "color" },
+      "inkSecondary": { "$value": "#D4D4D8", "$type": "color" },
+      "inkMuted": { "$value": "#A1A1AA", "$type": "color" },
+      "focusCobalt": { "$value": "#3B82F6", "$type": "color" },
+      "statusOk": { "$value": "#34D399", "$type": "color" },
+      "statusWarn": { "$value": "#FBBF24", "$type": "color" },
+      "statusBad": { "$value": "#F87171", "$type": "color" }
+    }
+  },
+  "typography": {
+    "fontSans": { "$value": "Geist, -apple-system, BlinkMacSystemFont, sans-serif", "$type": "fontFamily" },
+    "fontMono": { "$value": "Geist Mono, ui-monospace, monospace", "$type": "fontFamily" },
+    "scale": {
+      "pageTitle": { "$value": "1.375rem", "$type": "dimension" },
+      "section": { "$value": "0.9375rem", "$type": "dimension" },
+      "body": { "$value": "0.875rem", "$type": "dimension" },
+      "caption": { "$value": "0.75rem", "$type": "dimension" }
+    }
+  },
+  "radius": {
+    "card": { "$value": "8px", "$type": "dimension" },
+    "control": { "$value": "6px", "$type": "dimension" },
+    "pill": { "$value": "9999px", "$type": "dimension" }
+  },
+  "spacing": {
+    "sidebarWidth": { "$value": "216px", "$type": "dimension" },
+    "topbarHeight": { "$value": "48px", "$type": "dimension" }
+  }
+}

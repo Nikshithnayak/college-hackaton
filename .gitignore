@@ -1,0 +1,35 @@
+# Environments & secrets
+.env
+.env.*
+!.env.example
+**/.env
+!.env.local.example
+.venv/
+backend/.venv/
+venv/
+
+# Python caches & tests
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Storage & generated runtime artifacts
+backend/storage/
+skills-collection/
+.agents/
+.kilo/
+.kilocode/
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# Node / Next.js / TypeScript
+node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db

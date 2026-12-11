@@ -1,0 +1,24 @@
+name: Scheduled Threat Feed Snapshot Sync
+
+on:
+  schedule:
+    - cron: '0 */6 * * *' # Runs every 6 hours without an always-on GPU server
+  workflow_dispatch:
+
+jobs:
+  sync-threat-feeds:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch CISA KEV & OpenPhish Community Snapshots
+        run: |
+          mkdir -p threat_snapshots
+          curl -sSL --fail "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json" -o threat_snapshots/cisa_kev.json
+          curl -sSL --fail "https://openphish.com/feed.txt" -o threat_snapshots/openphish.txt || true
+          ls -lh threat_snapshots/
+
+      - name: Upload Threat Snapshot Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: threat-intel-snapshots
+          path: threat_snapshots/
+          retention-days: 7
